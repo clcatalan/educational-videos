@@ -46,7 +46,7 @@ async function migrate() {
       preferred_lecture_ids INTEGER[] NOT NULL DEFAULT '{}',
       preferences_set BOOLEAN NOT NULL DEFAULT false,
       is_admin BOOLEAN NOT NULL DEFAULT false,
-      study_group TEXT CHECK (study_group IN ('TMR', 'CONTROL')),
+      study_group TEXT CHECK (study_group IN ('control', 'adaptive-tmr', 'base-tmr')),
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
@@ -55,21 +55,17 @@ async function migrate() {
   await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS preferences_set BOOLEAN NOT NULL DEFAULT false`);
   await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT false`);
   await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS study_group TEXT`);
+
+  // Study condition the participant is assigned to: control, adaptive-tmr or base-tmr.
+  // Older rows used 'TMR' / 'CONTROL'; map them to the new values, then
+  // replace the check constraint.
+  await db.query(`ALTER TABLE users DROP CONSTRAINT IF EXISTS users_study_group_check`);
+  await db.query(`UPDATE users SET study_group = 'control' WHERE study_group = 'CONTROL'`);
+  await db.query(`UPDATE users SET study_group = 'adaptive-tmr' WHERE study_group = 'TMR'`);
   await db.query(`
-    DO $$
-    BEGIN
-      IF NOT EXISTS (
-        SELECT 1
-        FROM pg_constraint
-        WHERE conname = 'users_study_group_check'
-          AND conrelid = 'users'::regclass
-      ) THEN
-        ALTER TABLE users
-          ADD CONSTRAINT users_study_group_check
-          CHECK (study_group IN ('TMR', 'CONTROL'));
-      END IF;
-    END
-    $$
+    ALTER TABLE users
+      ADD CONSTRAINT users_study_group_check
+      CHECK (study_group IN ('control', 'adaptive-tmr', 'base-tmr'))
   `);
 
   await db.query(`
@@ -315,7 +311,16 @@ async function migrate() {
     ON CONFLICT (username) DO UPDATE SET is_admin = true
   `);
 
-  console.log('Migration complete: lectures, users, watched_lectures and attention_samples tables ready (test user "P01", admin user "admin" seeded)');
+  // One test participant per study group.
+  await db.query(`
+    INSERT INTO users (username, study_group) VALUES
+      ('test-control', 'control'),
+      ('test-adaptive-tmr', 'adaptive-tmr'),
+      ('test-base-tmr', 'base-tmr')
+    ON CONFLICT (username) DO UPDATE SET study_group = EXCLUDED.study_group
+  `);
+
+  console.log('Migration complete: lectures, users, watched_lectures and attention_samples tables ready (test users "P01", "test-control", "test-adaptive-tmr", "test-base-tmr" and admin user "admin" seeded)');
   process.exit(0);
 }
 
