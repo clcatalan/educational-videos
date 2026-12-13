@@ -1,10 +1,12 @@
 require('dotenv').config({ path: require('path').join(__dirname, '../.env') });
 const db = require('./index');
+const { assertLegacyScriptAllowed } = require('./legacyScriptGuard');
 const { lectureCueAssignments } = require('../data/learningCues');
 const lectures = require('../data/lectures');
 const quizzes = require('../data/quizzes');
 
 async function migrate() {
+  await assertLegacyScriptAllowed(db);
   await db.query(`
     CREATE TABLE IF NOT EXISTS lectures (
       id SERIAL PRIMARY KEY,
@@ -56,18 +58,18 @@ async function migrate() {
   await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT false`);
   await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS study_group TEXT`);
 
-  // Study condition the participant is assigned to: control, adaptive-tmr or base-tmr.
-  // Older rows used 'TMR' / 'CONTROL'; map them to the new values, then
-  // replace the check constraint.
-  await db.query(`ALTER TABLE users DROP CONSTRAINT IF EXISTS users_study_group_check`);
-  await db.query(`UPDATE users SET study_group = 'control' WHERE study_group = 'CONTROL'`);
-  await db.query(`UPDATE users SET study_group = 'adaptive-tmr' WHERE study_group = 'TMR'`);
+  // Preserve an existing group constraint and never rewrite participant groups.
   await db.query(`
-    ALTER TABLE users
-      ADD CONSTRAINT users_study_group_check
-      CHECK (study_group IN ('control', 'adaptive-tmr', 'base-tmr'))
+    DO $$
+    BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'users'::regclass AND conname = 'users_study_group_check') THEN
+        ALTER TABLE users ADD CONSTRAINT users_study_group_check
+          CHECK (study_group IN ('control', 'adaptive-tmr', 'base-tmr'));
+      END IF;
+    END
+    $$
   `);
-
   await db.query(`
     CREATE TABLE IF NOT EXISTS watched_lectures (
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -317,7 +319,7 @@ async function migrate() {
       ('test-control', 'control'),
       ('test-adaptive-tmr', 'adaptive-tmr'),
       ('test-base-tmr', 'base-tmr')
-    ON CONFLICT (username) DO UPDATE SET study_group = EXCLUDED.study_group
+    ON CONFLICT (username) DO NOTHING
   `);
 
   console.log('Migration complete: lectures, users, watched_lectures and attention_samples tables ready (test users "P01", "test-control", "test-adaptive-tmr", "test-base-tmr" and admin user "admin" seeded)');

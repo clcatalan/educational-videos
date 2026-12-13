@@ -1,4 +1,4 @@
-const express = require("express");
+﻿const express = require("express");
 const db = require("../db");
 const { toUser } = require("../serializers/user");
 const { learningCues } = require("../data/learningCues");
@@ -75,7 +75,7 @@ router.put("/:id/preferences", async (req, res) => {
       `UPDATE users
        SET preferred_lecture_ids = $1, preferences_set = true
        WHERE id = $2
-       RETURNING *`,
+       RETURNING *, to_json(users)->>'study_start_date' AS study_start_date`,
       [preferredIds, id]
     );
 
@@ -554,3 +554,4 @@ router.get("/:id/reviews", async (req, res) => {
 });
 
 module.exports = router;
+

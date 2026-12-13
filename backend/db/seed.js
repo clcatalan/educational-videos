@@ -1,9 +1,11 @@
 require('dotenv').config({ path: require('path').join(__dirname, '../.env') });
 const db = require('./index');
+const { assertLegacyScriptAllowed } = require('./legacyScriptGuard');
 const lectures = require('../data/lectures');
 const { lectureCueAssignments } = require('../data/learningCues');
 
 async function seed() {
+  await assertLegacyScriptAllowed(db);
   await db.query('TRUNCATE lectures RESTART IDENTITY CASCADE');
 
   for (const lecture of lectures) {
