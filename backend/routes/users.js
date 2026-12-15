@@ -60,7 +60,7 @@ router.get("/:id/latest-study", async (req, res) => {
 
 /*
 Save which lectures a user is interested in. Marks the user's
-preferences as set, so they won't be forced into this dialog again.
+preferences as set, which the admin portal shows on their schedule.
 */
 router.put("/:id/preferences", async (req, res) => {
   try {

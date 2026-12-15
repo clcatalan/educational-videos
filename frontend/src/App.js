@@ -36,9 +36,6 @@ function AppRoutes() {
   const { currentUser, savePreferences } = useAuth();
   const [showPreferences, setShowPreferences] = useState(false);
 
-  const forcedOnboarding = Boolean(currentUser) && !currentUser.preferencesSet;
-  const preferencesDialogOpen = showPreferences || forcedOnboarding;
-
   const handleSavePreferences = async (selectedIds) => {
     await savePreferences(selectedIds);
     setShowPreferences(false);
@@ -47,12 +44,11 @@ function AppRoutes() {
   return (
     <div className="App">
       <Header showPreferences={showPreferences} setShowPreferences={setShowPreferences} />
-      {preferencesDialogOpen && (
+      {currentUser && showPreferences && (
         <PreferencesDialog
           onClose={() => setShowPreferences(false)}
           onSave={handleSavePreferences}
           initialSelectedIds={currentUser?.preferredLectureIds || []}
-          forced={forcedOnboarding}
         />
       )}
       <Routes>

@@ -4,6 +4,8 @@ const { learningCues } = require("../data/learningCues");
 
 const router = express.Router();
 
+const CONTROL_CUE_ID = "whitenoise";
+
 /*
 Assign a playlist to a lecture
 */
@@ -22,6 +24,32 @@ router.post("/", async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "Unknown learning cue",
+      });
+    }
+
+    // Control participants only hear white noise; TMR groups get the normal cues
+    const userId = req.header("x-user-id");
+    const userResult = /^\d+$/.test(userId ?? "")
+      ? await db.query("SELECT study_group FROM users WHERE id = $1", [userId])
+      : { rows: [] };
+    const isControl = userResult.rows[0]?.study_group === "control";
+
+    if (isControl !== (playlistId === CONTROL_CUE_ID)) {
+      return res.status(400).json({
+        success: false,
+        message: isControl
+          ? "Control participants can only use white noise"
+          : "White noise is only for control participants",
+      });
+    }
+
+    // lecture_playlist holds each lecture's shared TMR cue, so the control
+    // group's white noise is not stored there (it would replace that cue
+    // for everyone and could only ever belong to one lecture)
+    if (isControl) {
+      return res.json({
+        success: true,
+        message: "White noise selected",
       });
     }
 

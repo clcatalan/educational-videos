@@ -1,12 +1,21 @@
 import React, { useEffect, useState } from "react";
 import "../styles/LearningCue.css";
 import lectureMusic from "../data/lectureMusic";
+import { useAuth } from "../context/AuthContext";
 
 const PREVIEW_SECONDS = 10;
+const CONTROL_CUE_ID = "whitenoise";
 
 // The cue must be picked and confirmed before the video can play,
 // and is locked from then on so it can't change mid-video.
 function LearningCue({ lectureId, onMusicChanged, locked, onConfirm }) {
+  const { currentUser } = useAuth();
+  // Control participants only get white noise; the TMR groups get the normal tracks
+  const isControl = currentUser?.studyGroup === "control";
+  const tracks = lectureMusic.filter((m) =>
+    isControl ? m.id === CONTROL_CUE_ID : m.id !== CONTROL_CUE_ID
+  );
+
   const [selectedMusic, setSelectedMusic] = useState(null);
   const [assignments, setAssignments] = useState([]);
   const [isOpen, setIsOpen] = useState(true);
@@ -14,7 +23,7 @@ function LearningCue({ lectureId, onMusicChanged, locked, onConfirm }) {
 
   useEffect(() => {
     loadAssignments();
-  }, [lectureId]);
+  }, [lectureId, isControl]);
 
   useEffect(() => {
     if (locked) setIsOpen(false);
@@ -31,6 +40,13 @@ function LearningCue({ lectureId, onMusicChanged, locked, onConfirm }) {
   }
 
   async function loadAssignments() {
+    // White noise isn't a shared lecture assignment, so it's never "in use"
+    if (isControl) {
+      setAssignments([]);
+      setSelectedMusic(tracks[0] || null);
+      return;
+    }
+
     try {
       const res = await fetch("http://localhost:5001/api/assignments");
       const data = await res.json();
@@ -55,7 +71,7 @@ function LearningCue({ lectureId, onMusicChanged, locked, onConfirm }) {
       // Preselect the previous assignment; the user still has to confirm it.
       // Skip it if another lecture also holds that cue, since it's disabled here.
       if (current && !takenElsewhere) {
-        const music = lectureMusic.find(
+        const music = tracks.find(
           (m) => m.id === current.playlist_id
         );
 
@@ -78,6 +94,7 @@ function LearningCue({ lectureId, onMusicChanged, locked, onConfirm }) {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          "x-user-id": currentUser?.id,
         },
         body: JSON.stringify({
           lectureId,
@@ -141,7 +158,7 @@ function LearningCue({ lectureId, onMusicChanged, locked, onConfirm }) {
       {!locked && isOpen && (
         <div className="playlist-dropdown">
 
-          {lectureMusic.map((music) => {
+          {tracks.map((music) => {
 
             const assigned = assignments.find(
               (a) =>

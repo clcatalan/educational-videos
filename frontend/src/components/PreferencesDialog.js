@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 
-function PreferencesDialog({ onClose, onSave, initialSelectedIds = [], forced = false }) {
+function PreferencesDialog({ onClose, onSave, initialSelectedIds = [] }) {
   const [lectures, setLectures] = useState([]);
   const [selectedIds, setSelectedIds] = useState(initialSelectedIds);
   const [loading, setLoading] = useState(true);
@@ -34,19 +34,15 @@ function PreferencesDialog({ onClose, onSave, initialSelectedIds = [], forced = 
     }
   };
 
-  const dismiss = forced ? undefined : onClose;
-
   return (
-    <div className="dialog-overlay" onClick={dismiss}>
+    <div className="dialog-overlay" onClick={onClose}>
       <div className="dialog-box" onClick={(e) => e.stopPropagation()}>
         <div className="dialog-header">
           <h2>Set Preferences</h2>
-          {!forced && <button className="dialog-close" onClick={onClose}>✕</button>}
+          <button className="dialog-close" onClick={onClose}>✕</button>
         </div>
         <p className="dialog-subtitle">
-          {forced
-            ? 'Welcome! select the following topics you are not familiar in to help us recommend lectures for you.'
-            : 'Which of the following topics are you not familiar in?'}
+          Which of the following topics are you not familiar in?
         </p>
 
         {loading ? (
@@ -69,8 +65,8 @@ function PreferencesDialog({ onClose, onSave, initialSelectedIds = [], forced = 
         )}
 
         <div className="dialog-actions">
-          {!forced && <button className="dialog-cancel" onClick={onClose}>Cancel</button>}
-          <button className="dialog-save" onClick={handleSave} disabled={saving || (forced && selectedIds.length === 0)}>
+          <button className="dialog-cancel" onClick={onClose}>Cancel</button>
+          <button className="dialog-save" onClick={handleSave} disabled={saving}>
             {saving ? 'Saving...' : 'Save Preferences'}
           </button>
         </div>

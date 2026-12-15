@@ -24,6 +24,11 @@ const musicTracks = [
     name: "Ambient Space",
     file: "/audio/ambient-space.mp3",
   },
+  {
+    id: "whitenoise",
+    name: "White Noise",
+    file: "/audio/whitenoise.mp3",
+  },
 ];
 
 export default musicTracks;
