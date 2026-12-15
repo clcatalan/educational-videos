@@ -2,16 +2,6 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
-// "YYYY-MM-DD" as a local date (new Date("YYYY-MM-DD") would be UTC)
-function formatDay(day) {
-  const [year, month, date] = day.split('-').map(Number);
-  return new Date(year, month - 1, date).toLocaleDateString(undefined, {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-  });
-}
-
 // Shuffle with a fixed seed, so every participant gets the same order
 function seededShuffle(items, seed) {
   let state = seed >>> 0 || 1;
@@ -39,7 +29,7 @@ const PHASES = {
 /*
 A lecture's quiz, in one of two phases:
 - pre_sleep (/lecture/:id/pre-sleep-quiz): reached from the dialog shown when
-  the lecture ends. The backend uses SM-2 to schedule the next review.
+  the lecture ends. The backend records the result and its SM-2 review state.
 - post_sleep (/lecture/:id/post-sleep-quiz): the same questions in a different
   (fixed per lecture) order. Graded and recorded only.
 */
@@ -132,9 +122,6 @@ function QuizPage({ phase }) {
         <h2>{PHASES[phase].title} submitted</h2>
         <div className="quiz-result">
           <p className="quiz-result-score">{result.correct} / {result.total} correct</p>
-          {result.nextReviewOn && (
-            <p>Your next review of this lecture is on <strong>{formatDay(result.nextReviewOn)}</strong>.</p>
-          )}
         </div>
         <button className="dialog-save" onClick={() => navigate('/')} autoFocus>Done</button>
       </div>

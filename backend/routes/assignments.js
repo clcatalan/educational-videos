@@ -32,7 +32,7 @@ router.post("/", async (req, res) => {
     const userResult = /^\d+$/.test(userId ?? "")
       ? await db.query("SELECT study_group FROM users WHERE id = $1", [userId])
       : { rows: [] };
-    const isControl = userResult.rows[0]?.study_group === "control";
+    const isControl = userResult.rows[0]?.study_group === "CONTROL";
 
     if (isControl !== (playlistId === CONTROL_CUE_ID)) {
       return res.status(400).json({

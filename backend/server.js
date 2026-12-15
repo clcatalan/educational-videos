@@ -22,37 +22,6 @@ app.use('/study-audio', express.static(
 ));
 app.use("/api/sleep-stage", sleepStageRoutes);
 
-/*
-When is a lecture watchable?
-- Everything is, while the admin has unlocked all lectures (app_settings).
-- Once a participant has taken its quiz, from their SM-2 next_review_on day
-  onward (lecture_reviews; overdue reviews stay open).
-- Before that, only on the admin's available_on day (no date = always).
-$1 is the participant's id, or null (e.g. the admin portal) for the admin dates only.
-Dates are formatted in SQL so they aren't shifted by JS timezone handling.
-*/
-const LECTURE_SELECT = `
-  SELECT
-    l.*,
-    to_char(COALESCE(r.next_review_on, l.available_on), 'YYYY-MM-DD') AS available_on_text,
-    COALESCE(r.review_count, 0) AS review_count,
-    (
-      COALESCE((SELECT all_lectures_unlocked FROM app_settings WHERE id = 1), false)
-      OR CASE
-        WHEN r.next_review_on IS NOT NULL THEN r.next_review_on <= CURRENT_DATE
-        ELSE l.available_on IS NULL OR l.available_on = CURRENT_DATE
-      END
-    ) AS available
-  FROM lectures l
-  LEFT JOIN lecture_reviews r ON r.lecture_id = l.id AND r.user_id = $1::int
-`;
-
-// The participant viewing the lectures, from the optional x-user-id header
-const viewerId = req => {
-  const id = req.header('x-user-id');
-  return /^\d+$/.test(id ?? '') ? Number(id) : null;
-};
-
 const toLecture = row => ({
   id: row.id,
   title: row.title,
@@ -61,12 +30,7 @@ const toLecture = row => ({
   duration: row.duration,
   category: row.category,
   thumbnail: row.thumbnail,
-  // Withheld outside the lecture's day so it can't be played early or late
-  videoUrl: row.available ? row.video_url : null,
-  // The participant's next review day once they've taken the quiz, else the admin's date
-  availableOn: row.available_on_text,
-  available: row.available,
-  reviewCount: row.review_count,
+  videoUrl: row.video_url,
 });
 
 // Routes
@@ -80,8 +44,8 @@ app.get('/api/lectures', async (req, res) => {
     const { category } = req.query;
 
     const result = category && category !== 'all'
-      ? await db.query(`${LECTURE_SELECT} WHERE l.category ILIKE $2 ORDER BY l.id`, [viewerId(req), category])
-      : await db.query(`${LECTURE_SELECT} ORDER BY l.id`, [viewerId(req)]);
+      ? await db.query('SELECT * FROM lectures WHERE category ILIKE $1 ORDER BY id', [category])
+      : await db.query('SELECT * FROM lectures ORDER BY id');
 
     res.json(result.rows.map(toLecture));
   } catch (error) {
@@ -93,7 +57,7 @@ app.get('/api/lectures', async (req, res) => {
 // Get lecture by ID
 app.get('/api/lectures/:id', async (req, res) => {
   try {
-    const result = await db.query(`${LECTURE_SELECT} WHERE l.id = $2`, [viewerId(req), req.params.id]);
+    const result = await db.query('SELECT * FROM lectures WHERE id = $1', [req.params.id]);
 
     if (result.rows.length === 0) {
       return res.status(404).json({ message: 'Lecture not found' });

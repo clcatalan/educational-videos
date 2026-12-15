@@ -13,7 +13,7 @@ function QuizConfirmDialog({ lectureId }) {
           <h2 id="quiz-dialog-title">Take the quiz</h2>
         </div>
         <p className="dialog-subtitle">
-          You've finished the lecture. Answer a short quiz to schedule your next review.
+          You've finished the lecture. Answer a short quiz about what you watched.
         </p>
         <div className="dialog-actions">
           <Link className="dialog-save quiz-start-link" to={`/lecture/${lectureId}/pre-sleep-quiz`} autoFocus>

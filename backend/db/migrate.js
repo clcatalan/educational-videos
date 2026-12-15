@@ -2,7 +2,6 @@ require('dotenv').config({ path: require('path').join(__dirname, '../.env') });
 const db = require('./index');
 const { assertLegacyScriptAllowed } = require('./legacyScriptGuard');
 const { lectureCueAssignments } = require('../data/learningCues');
-const lectures = require('../data/lectures');
 const quizzes = require('../data/quizzes');
 
 async function migrate() {
@@ -20,19 +19,9 @@ async function migrate() {
     )
   `);
 
+  // Unused: lectures are no longer locked to dates. available_on and
+  // app_settings are kept because the phase1/phase2 SQL scripts reference them.
   await db.query(`ALTER TABLE lectures ADD COLUMN IF NOT EXISTS available_on DATE`);
-
-  // Fill in each lecture's watchable day from data/lectures.js without reseeding.
-  // Only unscheduled lectures are touched, so dates set in the admin portal are kept.
-  for (const lecture of lectures) {
-    await db.query(
-      `UPDATE lectures SET available_on = $1 WHERE id = $2 AND available_on IS NULL`,
-      [lecture.availableOn ?? null, lecture.id]
-    );
-  }
-
-  // Single-row table of study-wide settings. all_lectures_unlocked lets the
-  // admin open every lecture regardless of its available_on date.
   await db.query(`
     CREATE TABLE IF NOT EXISTS app_settings (
       id INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
@@ -48,7 +37,7 @@ async function migrate() {
       preferred_lecture_ids INTEGER[] NOT NULL DEFAULT '{}',
       preferences_set BOOLEAN NOT NULL DEFAULT false,
       is_admin BOOLEAN NOT NULL DEFAULT false,
-      study_group TEXT CHECK (study_group IN ('control', 'adaptive-tmr', 'base-tmr')),
+      study_group TEXT CHECK (study_group IN ('CONTROL', 'TMR', 'ADAPTIVE_TMR', 'STANDARD_TMR')),
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
@@ -65,7 +54,7 @@ async function migrate() {
       IF NOT EXISTS (SELECT 1 FROM pg_constraint
         WHERE conrelid = 'users'::regclass AND conname = 'users_study_group_check') THEN
         ALTER TABLE users ADD CONSTRAINT users_study_group_check
-          CHECK (study_group IN ('control', 'adaptive-tmr', 'base-tmr'));
+          CHECK (study_group IN ('CONTROL', 'TMR', 'ADAPTIVE_TMR', 'STANDARD_TMR'));
       END IF;
     END
     $$
@@ -255,7 +244,7 @@ async function migrate() {
   }
 
   // SM-2 spaced repetition state per participant + lecture (see utils/sm2.js).
-  // next_review_on is the next day this participant can watch the lecture.
+  // next_review_on is recorded only; it does not limit when a lecture can be watched.
   await db.query(`
     CREATE TABLE IF NOT EXISTS lecture_reviews (
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -316,9 +305,9 @@ async function migrate() {
   // One test participant per study group.
   await db.query(`
     INSERT INTO users (username, study_group) VALUES
-      ('test-control', 'control'),
-      ('test-adaptive-tmr', 'adaptive-tmr'),
-      ('test-base-tmr', 'base-tmr')
+      ('test-control', 'CONTROL'),
+      ('test-adaptive-tmr', 'ADAPTIVE_TMR'),
+      ('test-base-tmr', 'STANDARD_TMR')
     ON CONFLICT (username) DO NOTHING
   `);
 

@@ -3,13 +3,12 @@ import Login from './components/Login';
 import UsersTable from './components/UsersTable';
 import QuizManager from './components/QuizManager';
 import UserSchedule from './components/UserSchedule';
-import LectureScheduleManager from './components/LectureScheduleManager';
 import { AuthProvider, useAuth } from './context/AuthContext';
 
 function AppContent() {
   const { currentUser, logout } = useAuth();
   const [view, setView] = useState('users');
-  // User whose schedule is open on the Users tab; null shows the table
+  // User whose lecture activity is open on the Users tab; null shows the table
   const [selectedUser, setSelectedUser] = useState(null);
 
   const showView = (next) => {
@@ -39,12 +38,6 @@ function AppContent() {
               Users
             </button>
             <button
-              className={`admin-tab-button ${view === 'schedule' ? 'active' : ''}`}
-              onClick={() => showView('schedule')}
-            >
-              Lecture Schedule
-            </button>
-            <button
               className={`admin-tab-button ${view === 'quizzes' ? 'active' : ''}`}
               onClick={() => showView('quizzes')}
             >
@@ -58,8 +51,6 @@ function AppContent() {
         <Login />
       ) : view === 'quizzes' ? (
         <QuizManager />
-      ) : view === 'schedule' ? (
-        <LectureScheduleManager />
       ) : selectedUser ? (
         <UserSchedule user={selectedUser} onBack={() => setSelectedUser(null)} />
       ) : (

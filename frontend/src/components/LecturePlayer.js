@@ -6,7 +6,6 @@ import { useAuth } from '../context/AuthContext';
 import YouTubePlayer from "./YouTubePlayer";
 import AttentionGate from "./AttentionGate";
 import useAttentionTracker from "../hooks/useAttentionTracker";
-import { availabilityMessage } from "../utils/lectureAvailability";
 
 function LecturePlayer() {
   const { id } = useParams();
@@ -57,10 +56,7 @@ function LecturePlayer() {
     try {
       setLoading(true);
 
-      // The user id applies this participant's SM-2 review date
-      const response = await fetch(`/api/lectures/${id}`, {
-        headers: { "x-user-id": currentUser.id },
-      });
+      const response = await fetch(`/api/lectures/${id}`);
 
       if (!response.ok) {
         throw new Error("Lecture not found");
@@ -95,22 +91,6 @@ function LecturePlayer() {
     return (
       <div className="error-container">
         <h2>Lecture not found</h2>
-
-        <button onClick={() => navigate("/")}>
-          Back to Lectures
-        </button>
-      </div>
-    );
-  }
-
-  const lockedMessage = availabilityMessage(lecture);
-
-  if (lockedMessage) {
-    return (
-      <div className="error-container">
-        <h2>🔒 {lecture.title}</h2>
-
-        <p>{lockedMessage}</p>
 
         <button onClick={() => navigate("/")}>
           Back to Lectures

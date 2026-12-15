@@ -1,7 +1,6 @@
 const lectures = [
   {
     id: 1,
-    availableOn: "2026-10-26",
     title: "How to Stop AI from Killing Your Critical Thinking",
     description: "A look at how relying on AI tools can erode critical thinking, and how to design and use them so they strengthen it instead.",
     instructor: "TED",
@@ -12,7 +11,6 @@ const lectures = [
   },
   {
     id: 2,
-    availableOn: "2026-10-27",
     title: "LLM & AI Agent Benchmarks vs Reality: Why AI Applications Break",
     description: "Why strong benchmark scores for LLMs and AI agents often fail to carry over to real-world applications.",
     instructor: "IBM Technology",
@@ -23,7 +21,6 @@ const lectures = [
   },
   {
     id: 3,
-    availableOn: "2026-10-28",
     title: "How Voice AI Systems Actually Work",
     description: "A walkthrough of the architecture behind voice AI systems, from speech recognition to language models to speech synthesis.",
     instructor: "Quincy McCants",
@@ -64,7 +61,6 @@ const lectures = [
   // },
   {
     id: 4,
-    availableOn: "2026-10-29",
     title: "Introduction to Large Language Models",
     description: "An overview of what large language models are, how they are trained, and where they are useful.",
     instructor: "Google Cloud Tech",
@@ -75,7 +71,6 @@ const lectures = [
   },
   {
     id: 5,
-    availableOn: "2026-10-30",
     title: "AI in the Workspace: 'You Want to Keep Humans in the Loop'",
     description: "A discussion of how companies are bringing AI into the workplace and why human oversight still matters.",
     instructor: "Fortune Magazine",

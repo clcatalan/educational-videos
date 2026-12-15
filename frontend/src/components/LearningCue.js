@@ -11,7 +11,7 @@ const CONTROL_CUE_ID = "whitenoise";
 function LearningCue({ lectureId, onMusicChanged, locked, onConfirm }) {
   const { currentUser } = useAuth();
   // Control participants only get white noise; the TMR groups get the normal tracks
-  const isControl = currentUser?.studyGroup === "control";
+  const isControl = currentUser?.studyGroup === "CONTROL";
   const tracks = lectureMusic.filter((m) =>
     isControl ? m.id === CONTROL_CUE_ID : m.id !== CONTROL_CUE_ID
   );

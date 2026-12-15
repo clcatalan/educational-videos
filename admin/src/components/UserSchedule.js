@@ -1,30 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import { parseDay, formatDay } from '../utils/dates';
-
-function scheduleStatus(lecture, watchedAt) {
-  // After the first quiz, availableOn is the participant's SM-2 review day
-  if (lecture.reviewCount > 0) {
-    return lecture.available
-      ? { label: 'Review due', className: 'schedule-today' }
-      : { label: 'Review scheduled', className: 'schedule-upcoming' };
-  }
-  if (watchedAt) return { label: 'Watched', className: 'schedule-watched' };
-  if (!lecture.availableOn) return { label: 'Open', className: 'schedule-upcoming' };
-
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  if (lecture.available) {
-    // Available on a day other than its scheduled one means all lectures are unlocked
-    return parseDay(lecture.availableOn).getTime() === today.getTime()
-      ? { label: 'Today', className: 'schedule-today' }
-      : { label: 'Unlocked', className: 'schedule-upcoming' };
-  }
-
-  return parseDay(lecture.availableOn) > today
-    ? { label: 'Upcoming', className: 'schedule-upcoming' }
-    : { label: 'Missed', className: 'schedule-missed' };
-}
 
 // Most recent viewing session per lecture, keyed by lecture id.
 // Sessions arrive newest first, so the first one seen for a lecture is its latest.
@@ -40,19 +14,6 @@ function latestSessionByLecture(sessions) {
 
 const formatTimestamp = (timestamp) =>
   new Date(timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-
-function NextDate({ lecture }) {
-  if (!lecture.availableOn) return <span className="admin-empty">Any day</span>;
-
-  return (
-    <>
-      <span className="attention-score">{formatDay(lecture.availableOn)}</span>
-      <span className="attention-detail">
-        {lecture.reviewCount > 0 ? `Review ${lecture.reviewCount + 1}` : 'First viewing'}
-      </span>
-    </>
-  );
-}
 
 function LastQuiz({ review }) {
   if (!review) return <span className="admin-empty">Not taken yet</span>;
@@ -105,7 +66,7 @@ const orUnavailable = (data, render) =>
   data === null ? <span className="admin-empty">Unavailable</span> : render(data);
 
 /*
-The lectures a participant will watch, in the order they become available.
+A participant's lectures, with their latest quiz and attention results.
 Mirrors the participant app: an empty preference list means every lecture.
 */
 function UserSchedule({ user, onBack }) {
@@ -121,8 +82,7 @@ function UserSchedule({ user, onBack }) {
         setLoading(true);
 
         const [lecturesResponse, attentionResponse, reviewsResponse] = await Promise.all([
-          // As this participant, so dates include their SM-2 review days
-          fetch('/api/lectures', { headers: { 'x-user-id': user.id } }),
+          fetch('/api/lectures'),
           fetch(`/api/users/${user.id}/attention`),
           fetch(`/api/users/${user.id}/reviews`),
         ]);
@@ -134,7 +94,7 @@ function UserSchedule({ user, onBack }) {
 
         setLectures(lecturesData);
 
-        // Scores are optional here; the schedule still shows if they fail
+        // Scores are optional here; the lectures still show if they fail
         try {
           if (!attentionResponse.ok) {
             throw new Error(`HTTP ${attentionResponse.status}`);
@@ -166,7 +126,7 @@ function UserSchedule({ user, onBack }) {
   }, [user.id]);
 
   if (loading) {
-    return <div className="loading">Loading schedule...</div>;
+    return <div className="loading">Loading lectures...</div>;
   }
 
   if (error) {
@@ -176,47 +136,43 @@ function UserSchedule({ user, onBack }) {
   const preferredIds = user.preferredLectureIds;
   const watchedAt = Object.fromEntries(user.watchedLectures.map(watched => [watched.id, watched.watchedAt]));
 
-  // Dated lectures first, earliest day first; undated ones go last
-  const schedule = lectures
-    .filter(lecture => preferredIds.length === 0 || preferredIds.includes(lecture.id))
-    .sort((a, b) => {
-      if (!a.availableOn || !b.availableOn) return a.availableOn ? -1 : b.availableOn ? 1 : a.id - b.id;
-      return a.availableOn.localeCompare(b.availableOn);
-    });
+  const shownLectures = lectures
+    .filter(lecture => preferredIds.length === 0 || preferredIds.includes(lecture.id));
 
   return (
     <div className="admin-portal-container">
       <button className="schedule-back-button" onClick={onBack}>← Back to Users</button>
 
-      <h2>{user.username}'s Schedule</h2>
+      <h2>{user.username}'s Lectures</h2>
       <p className="admin-subtitle">
         {!user.preferencesSet
           ? 'Preferences not set yet, so every lecture is shown'
           : preferredIds.length === 0
             ? 'No preference, so every lecture is shown'
-            : 'Lectures this participant selected, in viewing order'}
+            : 'Lectures this participant selected'}
       </p>
 
-      {schedule.length === 0 ? (
+      {shownLectures.length === 0 ? (
         <div className="admin-table-wrapper">
-          <span className="admin-empty">No lectures scheduled</span>
+          <span className="admin-empty">No lectures to show</span>
         </div>
       ) : (
         <div className="lecture-schedule-list">
-          {schedule.map(lecture => {
-            const status = scheduleStatus(lecture, watchedAt[lecture.id]);
+          {shownLectures.map(lecture => {
+            const watched = Boolean(watchedAt[lecture.id]);
 
             return (
               <section key={lecture.id} className="admin-table-wrapper lecture-schedule-card">
                 <div className="lecture-schedule-header">
                   <h3>{lecture.title}</h3>
-                  <span className={`schedule-status ${status.className}`}>{status.label}</span>
+                  <span className={`schedule-status ${watched ? 'schedule-watched' : 'schedule-not-watched'}`}>
+                    {watched ? 'Watched' : 'Not watched'}
+                  </span>
                 </div>
 
                 <table className="admin-table lecture-schedule-table">
                   <thead>
                     <tr>
-                      <th>Next Scheduled Date</th>
                       <th>Most Recent Quiz</th>
                       <th>Attention (Last Session)</th>
                       <th>Avg Video Volume</th>
@@ -225,7 +181,6 @@ function UserSchedule({ user, onBack }) {
                   </thead>
                   <tbody>
                     <tr>
-                      <td><NextDate lecture={lecture} /></td>
                       <td>{orUnavailable(reviews, data => <LastQuiz review={data[lecture.id]} />)}</td>
                       <td>{orUnavailable(attention, data => <LastAttention session={data[lecture.id]} />)}</td>
                       <td>

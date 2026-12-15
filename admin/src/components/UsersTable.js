@@ -43,7 +43,7 @@ function UsersTable({ onSelectUser }) {
   return (
     <div className="admin-portal-container">
       <h2>Participant Data</h2>
-      <p className="admin-subtitle">Select a user to see their lecture schedule</p>
+      <p className="admin-subtitle">Select a user to see their lecture activity</p>
 
       <div className="admin-table-wrapper">
         <table className="admin-table">
