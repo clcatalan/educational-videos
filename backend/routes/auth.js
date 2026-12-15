@@ -1,4 +1,4 @@
-const express = require("express");
+﻿const express = require("express");
 const db = require("../db");
 const { toUser } = require("../serializers/user");
 
@@ -17,7 +17,7 @@ router.post("/login", async (req, res) => {
     }
 
     const result = await db.query(
-      "SELECT * FROM users WHERE username = $1",
+      "SELECT *, to_json(users)->>'study_start_date' AS study_start_date FROM users WHERE username = $1",
       [username]
     );
 
@@ -53,7 +53,7 @@ router.post("/register", async (req, res) => {
     }
 
     const result = await db.query(
-      "INSERT INTO users (username) VALUES ($1) RETURNING *",
+      "INSERT INTO users (username) VALUES ($1) RETURNING *, to_json(users)->>'study_start_date' AS study_start_date",
       [username]
     );
 
@@ -65,3 +65,4 @@ router.post("/register", async (req, res) => {
 });
 
 module.exports = router;
+

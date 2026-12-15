@@ -1,5 +1,7 @@
-const express = require("express");
+﻿const express = require("express");
 const db = require("../db");
+const { isStudyGroup, isTimezone, calculateStudyDay, validateLectureSequence } = require("../utils/study");
+const { toUser } = require("../serializers/user");
 
 const router = express.Router();
 
@@ -204,4 +206,75 @@ router.put("/quizzes/:lectureId", requireAdmin, async (req, res) => {
   }
 });
 
+/* Explicit study assignment; legacy TMR remains unchanged unless a new group is supplied. */
+router.patch("/users/:id/study", requireAdmin, async (req, res) => {
+  const { studyGroup, studyStartDate, studyTimezone } = req.body;
+  if (studyGroup === undefined && studyStartDate === undefined && studyTimezone === undefined)
+    return res.status(400).json({ message: "No study fields supplied" });
+  if (studyGroup !== undefined && studyGroup !== null && !isStudyGroup(studyGroup))
+    return res.status(400).json({ message: "Invalid study group" });
+  if (studyTimezone !== undefined && !isTimezone(studyTimezone))
+    return res.status(400).json({ message: "Invalid study timezone" });
+  if (studyStartDate !== undefined && studyStartDate !== null) {
+    try { calculateStudyDay(studyStartDate, studyTimezone || "Asia/Singapore"); }
+    catch { return res.status(400).json({ message: "Invalid study start date" }); }
+  }
+  const fields = [], values = [];
+  for (const [column, value] of [["study_group", studyGroup], ["study_start_date", studyStartDate], ["study_timezone", studyTimezone]]) {
+    if (value !== undefined) { values.push(value); fields.push(`${column} = $${values.length}`); }
+  }
+  values.push(req.params.id);
+  try {
+    const result = await db.query(`UPDATE users SET ${fields.join(", ")} WHERE id = $${values.length} RETURNING *, to_char(study_start_date, 'YYYY-MM-DD') AS study_start_date`, values);
+    if (!result.rows.length) return res.status(404).json({ message: "User not found" });
+    return res.json({ user: toUser(result.rows[0]) });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Failed to update study assignment" });
+  }
+});
+
+router.get("/users/:id/study-lectures", requireAdmin, async (req, res) => {
+  try {
+    const result = await db.query(
+      "SELECT sequence_position AS position, lecture_id AS \"lectureId\" FROM participant_study_lectures WHERE user_id = $1 ORDER BY sequence_position",
+      [req.params.id]
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Failed to fetch study lectures" });
+  }
+});
+
+router.put("/users/:id/study-lectures", requireAdmin, async (req, res) => {
+  const { lectureIds } = req.body;
+  if (!validateLectureSequence(lectureIds))
+    return res.status(400).json({ message: "lectureIds must contain five distinct positive integer IDs in V1–V5 order" });
+  const client = await db.getClient();
+  try {
+    await client.query("BEGIN");
+    const user = await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [req.params.id]);
+    if (!user.rows.length) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ message: "User not found" });
+    }
+    const lectures = await client.query("SELECT id FROM lectures WHERE id = ANY($1::int[])", [lectureIds]);
+    if (lectures.rows.length !== 5) {
+      await client.query("ROLLBACK");
+      return res.status(400).json({ message: "All lectures must exist" });
+    }
+    await client.query("DELETE FROM participant_study_lectures WHERE user_id = $1", [req.params.id]);
+    for (const [index, lectureId] of lectureIds.entries())
+      await client.query("INSERT INTO participant_study_lectures (user_id, lecture_id, sequence_position) VALUES ($1, $2, $3)", [req.params.id, lectureId, index + 1]);
+    await client.query("COMMIT");
+    return res.json({ lectureIds });
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error(err);
+    return res.status(500).json({ message: "Failed to assign study lectures" });
+  } finally { client.release(); }
+});
+
 module.exports = router;
+
