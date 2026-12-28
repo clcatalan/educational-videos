@@ -1,3 +1,4 @@
+import { apiFetch } from '../utils/api';
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FaceLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
 
@@ -139,7 +140,7 @@ export default function useAttentionTracker({ userId, lectureId, getVideoTime, g
     if (samples.length === 0 || !userId) return;
 
     // keepalive lets the last batch go out even while the page is closing
-    fetch(`/api/users/${userId}/attention-samples`, {
+    apiFetch(`/api/users/${userId}/attention-samples`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ lectureId, sessionId: sessionIdRef.current, samples }),
@@ -218,7 +219,7 @@ export default function useAttentionTracker({ userId, lectureId, getVideoTime, g
 
     if (!userId) return;
 
-    fetch(`/api/users/${userId}/attention-score`, {
+    apiFetch(`/api/users/${userId}/attention-score`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ lectureId, sessionId, samples }),
@@ -304,3 +305,4 @@ export default function useAttentionTracker({ userId, lectureId, getVideoTime, g
 
   return { status, start, setPlaying, finish };
 }
+

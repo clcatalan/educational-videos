@@ -3,6 +3,14 @@ package ai.asleep.asleep_sdk_android_sampleapp.service
 import ai.asleep.asleep_sdk_android_sampleapp.R
 import ai.asleep.asleep_sdk_android_sampleapp.BuildConfig
 import ai.asleep.asleep_sdk_android_sampleapp.sleep.TmrAudioPlayer
+import ai.asleep.asleep_sdk_android_sampleapp.sleep.SleepJournal
+import ai.asleep.asleep_sdk_android_sampleapp.sleep.JournalSyncJob
+import ai.asleep.asleep_sdk_android_sampleapp.utils.PreferenceHelper
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import ai.asleep.asleep_sdk_android_sampleapp.ui.main.MainActivity
 import ai.asleep.asleepsdk.Asleep
 import ai.asleep.asleepsdk.data.Session
@@ -22,6 +30,13 @@ import kotlin.math.roundToInt
 class TmrMonitoringService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var audioPlayer: TmrAudioPlayer
+    private lateinit var journal: SleepJournal
+    private var localSessionId: String? = null
+    private var observedSdkSessionId: String? = null
+    private var sdkFinishConfirmed = false
+    private var lastStage: Int? = null
+    private fun nowUtc(): String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date())
+    private fun record(kind: String, payload: JSONObject) { localSessionId?.let { journal.event(it, kind, nowUtc(), payload) } }
     private var consecutiveN3Detections = 0
     private var cueTriggeredForCurrentN3Episode = false
     private var requestInFlight = false
@@ -48,7 +63,7 @@ class TmrMonitoringService : Service() {
 
             currentVolumePercent = (currentVolumePercent + RECOVERY_STEP_PERCENTAGE_POINTS)
                 .coerceAtMost(calibratedVolumePercent)
-            audioPlayer.setVolumePercent(currentVolumePercent)
+            audioPlayer.setVolumePercent(currentVolumePercent, "automatic_sleep_stage")
             Log.i(TAG, "Sleep audio recovery volume changed to $currentVolumePercent%")
 
             if (currentVolumePercent >= calibratedVolumePercent) {
@@ -62,13 +77,28 @@ class TmrMonitoringService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        audioPlayer = TmrAudioPlayer(this)
+        journal = SleepJournal(this)
+        journal.markInterrupted()
+        audioPlayer = TmrAudioPlayer(this) { type, id, duration, volume, reason ->
+            if (type == "volume") {
+                val parts = reason.orEmpty().split("|", limit = 2)
+                record("volume", JSONObject().put("newPlayerVolume", volume.toDouble())
+                    .put("previousPlayerVolume", parts.getOrNull(1)?.toDoubleOrNull())
+                    .put("reason", parts.firstOrNull() ?: "unknown").put("audioId", id))
+            } else if (id != null) {
+                record("playback", JSONObject().put("eventType", type).put("audioId", id)
+                    .put("audioType", if (id == "white_noise") "white_noise" else "music")
+                    .put("actualDurationMs", duration).put("playerVolume", volume.toDouble())
+                    .put("sleepStage", lastStage).put("reason", reason))
+            }
+        }
         createNotificationChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
+                if (isMonitoring) return START_NOT_STICKY
                 studyGroup = intent.getStringExtra(EXTRA_STUDY_GROUP)
                 cueId = intent.getStringExtra(EXTRA_CUE_ID)
                 cueUrl = intent.getStringExtra(EXTRA_CUE_URL)
@@ -77,7 +107,12 @@ class TmrMonitoringService : Service() {
                         .coerceIn(0f, 1f) * 100
                     ).roundToInt()
                 currentVolumePercent = calibratedVolumePercent
-                audioPlayer.setVolumePercent(currentVolumePercent)
+                observedSdkSessionId = intent.getStringExtra(EXTRA_SDK_SESSION_ID)?.takeIf { it.isNotBlank() }
+                localSessionId = journal.start(nowUtc(), PreferenceHelper.getAsleepUserId(applicationContext), studyGroup, calibratedVolumePercent / 100f, observedSdkSessionId)
+                JournalSyncJob.schedule(applicationContext)
+                audioPlayer.setVolumePercent(currentVolumePercent, "initial_calibration")
+                record("volume", JSONObject().put("newPlayerVolume", currentVolumePercent / 100.0)
+                    .put("reason", "initial_calibration"))
                 val cueUrlPresent = !cueUrl.isNullOrBlank()
                 Log.i(
                     TAG,
@@ -97,7 +132,12 @@ class TmrMonitoringService : Service() {
                 }
                 startMonitoring()
             }
-            ACTION_STOP -> stopSelf()
+            ACTION_STOP -> {
+                val finishedId = intent.getStringExtra(EXTRA_SDK_SESSION_ID)
+                sdkFinishConfirmed = isMonitoring && intent.getBooleanExtra(EXTRA_SDK_FINISH_SUCCESS, false) &&
+                    !finishedId.isNullOrBlank() && finishedId == observedSdkSessionId
+                stopSelf()
+            }
             else -> stopSelf()
         }
         return START_NOT_STICKY
@@ -112,6 +152,9 @@ class TmrMonitoringService : Service() {
         stopControlWhiteNoise()
         audioPlayer.stopCue()
         audioPlayer.release()
+        localSessionId?.let { journal.finish(it, nowUtc(), if (sdkFinishConfirmed) "completed" else "incomplete"); journal.summary(it, "pending", null, null) }
+        JournalSyncJob.schedule(applicationContext)
+        journal.close()
         Log.i(TAG, "Service cleanup complete: recovery cancelled and audio player released")
         super.onDestroy()
     }
@@ -121,11 +164,8 @@ class TmrMonitoringService : Service() {
 
         isMonitoring = true
         startForeground(NOTIFICATION_ID, createNotification())
-        if (studyGroup == STUDY_GROUP_CONTROL) {
-            audioPlayer.playLoopingWhiteNoise()
-            isControlWhiteNoisePlaying = true
-            Log.i(TAG, "CONTROL white noise started")
-        }
+        // No verified backend identity or trusted plan is available in this legacy flow.
+        // Monitoring continues, but audio is fail-closed for every group.
         handler.post(pollRunnable)
         if (BuildConfig.DEBUG && DEBUG_SIMULATE_DEEP_SLEEP) {
             simulateStableDeepSleep()
@@ -140,20 +180,44 @@ class TmrMonitoringService : Service() {
     }
 
     private fun requestCurrentSleepStage() {
-        if (requestInFlight) return
+        if (requestInFlight) {
+            lastStage = null
+            record("observation_status", JSONObject().put("status", "missing").put("reason", "request_pending"))
+            return
+        }
         requestInFlight = true
 
         Asleep.getCurrentSleepData(
             asleepSleepDataListener = object : Asleep.AsleepSleepDataListener {
                 override fun onFail(errorCode: Int, detail: String) {
                     requestInFlight = false
-                    Log.w(TAG, "Unable to read current sleep data: $errorCode - $detail")
+                    if (!isMonitoring) return
+                    lastStage = null
+                    record("observation_status", JSONObject().put("status", "sdk_error").put("code", errorCode))
+                    Log.w(TAG, "Unable to read current sleep data: $errorCode")
                 }
 
                 override fun onSleepDataReceived(session: Session) {
                     requestInFlight = false
                     if (!isMonitoring) return
-                    session.sleepStages?.lastOrNull()?.let(::handleSleepStage)
+                    val observedId = session.id?.takeIf { it.isNotBlank() }
+                    if (observedId != null && observedSdkSessionId != null && observedId != observedSdkSessionId) {
+                        // Preserve the raw response locally but never use another SDK session for gating.
+                        session.sleepStages?.let { stages -> localSessionId?.let { journal.snapshot(it, nowUtc(), observedId, session.startTime, stages) } }
+                        lastStage = null
+                        record("observation_status", JSONObject().put("status", "sdk_session_mismatch"))
+                        return
+                    }
+                    if (observedSdkSessionId == null) observedSdkSessionId = observedId
+                    val stages = session.sleepStages
+                    if (stages == null || stages.isEmpty()) {
+                        record("observation_status", JSONObject().put("status", "missing"))
+                        lastStage = null
+                    } else {
+                        localSessionId?.let { journal.snapshot(it, nowUtc(), session.id, session.startTime, stages) }
+                        lastStage = stages.last()
+                        handleSleepStage(stages.last())
+                    }
                 }
             }
         )
@@ -164,6 +228,9 @@ class TmrMonitoringService : Service() {
             updateVolumeForSleepStage(stage)
         }
 
+        // Legacy username-only identity is not authorization for sleep audio.
+        return
+        /* Disabled until a verified session and trusted plan exist.
         if (studyGroup != STUDY_GROUP_TMR) return
 
         if (stage == STAGE_DEEP) {
@@ -194,6 +261,9 @@ class TmrMonitoringService : Service() {
         }
     }
 
+        */
+    }
+
     private fun updateVolumeForSleepStage(stage: Int) {
         when (stage) {
             STAGE_WAKE -> handleWakeDetected()
@@ -209,7 +279,7 @@ class TmrMonitoringService : Service() {
         cancelVolumeRecovery()
         waitingForSleepAfterWake = true
         currentVolumePercent = WAKE_VOLUME_PERCENT
-        audioPlayer.setVolumePercent(currentVolumePercent)
+        audioPlayer.setVolumePercent(currentVolumePercent, "automatic_sleep_stage")
         Log.i(TAG, "Wake detected; recovery cancelled/reset and audio volume muted to $WAKE_VOLUME_PERCENT%")
     }
 
@@ -218,7 +288,7 @@ class TmrMonitoringService : Service() {
         waitingForSleepAfterWake = false
         currentVolumePercent = RECOVERY_START_VOLUME_PERCENT
             .coerceAtMost(calibratedVolumePercent)
-        audioPlayer.setVolumePercent(currentVolumePercent)
+        audioPlayer.setVolumePercent(currentVolumePercent, "automatic_sleep_stage")
         Log.i(TAG, "Sleep resumed; volume recovery started at $currentVolumePercent%")
 
         if (currentVolumePercent >= calibratedVolumePercent) {
@@ -284,6 +354,8 @@ class TmrMonitoringService : Service() {
             "ai.asleep.asleep_sdk_android_sampleapp.extra.CUE_ID"
         const val EXTRA_CUE_URL =
             "ai.asleep.asleep_sdk_android_sampleapp.extra.CUE_URL"
+        const val EXTRA_SDK_FINISH_SUCCESS = "ai.asleep.asleep_sdk_android_sampleapp.extra.SDK_FINISH_SUCCESS"
+        const val EXTRA_SDK_SESSION_ID = "ai.asleep.asleep_sdk_android_sampleapp.extra.SDK_SESSION_ID"
         const val EXTRA_AUDIO_VOLUME =
             "ai.asleep.asleep_sdk_android_sampleapp.extra.AUDIO_VOLUME"
 
@@ -310,3 +382,5 @@ class TmrMonitoringService : Service() {
         private const val RECOVERY_INTERVAL_MS = 60_000L
     }
 }
+
+

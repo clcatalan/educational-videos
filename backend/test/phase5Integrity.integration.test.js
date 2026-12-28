@@ -1,0 +1,18 @@
+// Phase 5 integration tests use existing synthetic fixtures and always roll back.
+const test=require('node:test'),assert=require('node:assert/strict');const{Client}=require('pg'),{parse}=require('pg-connection-string');const{randomUUID}=require('node:crypto');
+test('Phase 5 constraints preserve protocol uniqueness and quiz ownership',async()=>{
+ const cfg=parse(process.env.PHASE1_TEST_DATABASE_URL||'');if(cfg.database!=='tmr_phase1_test'||cfg.user!=='sc3020_tester'||!['localhost','127.0.0.1','::1'].includes(cfg.host))throw Error('Wrong test target');
+ const c=new Client({...cfg,connectionTimeoutMillis:5000});await c.connect();
+ try{
+  const ident=(await c.query('SELECT current_database() db,current_user role,host(inet_server_addr()) host,host(inet_client_addr()) client')).rows[0];assert.equal(ident.db,'tmr_phase1_test');assert.equal(ident.role,'sc3020_tester');assert.ok(['127.0.0.1','::1'].includes(ident.host));assert.ok(['127.0.0.1','::1'].includes(ident.client));
+  await c.query('BEGIN');const users=(await c.query("SELECT id FROM users WHERE username IN ('phase2_fixture_control_a','phase2_fixture_control_b') ORDER BY username")).rows;assert.equal(users.length,2);const [a,b]=users.map(x=>x.id);
+  const item=(await c.query('SELECT lecture_id FROM participant_study_lectures WHERE user_id=$1 AND sequence_position=1',[a])).rows[0];assert.ok(item);
+  const quiz=await c.query("INSERT INTO quiz_attempts(user_id,lecture_id,phase,correct,total,score_pct) VALUES($1,$2,'delayed_post_sleep',1,1,100) RETURNING id",[a,item.lecture_id]);assert.equal((await c.query('SELECT phase FROM quiz_attempts WHERE id=$1',[quiz.rows[0].id])).rows[0].phase,'delayed_post_sleep');
+  const suffix=randomUUID(),insertOrder=async(v)=>c.query("INSERT INTO study_orders(user_id,study_day,order_kind,local_plan_date,study_group,protocol_version,configuration_snapshot) VALUES($1,12,'night_cues','2026-01-01','CONTROL',$2,'{}')",[a,v]);
+  await insertOrder('synthetic-a-'+suffix);await insertOrder('synthetic-b-'+suffix);await c.query('SAVEPOINT duplicate_order');await assert.rejects(insertOrder('synthetic-a-'+suffix),e=>e.code==='23505');await c.query('ROLLBACK TO SAVEPOINT duplicate_order');
+  const sessionA=randomUUID(),sessionB=randomUUID();for(const [sid,uid] of [[sessionA,a],[sessionB,b]])await c.query("INSERT INTO sleep_sessions(id,participant_id,asleep_user_id,study_group,study_day,protocol_version,started_at,ended_at,status,planned_exposure,device_platform) VALUES($1,$2,$3,'CONTROL',1,'synthetic-test-only','2026-01-01T00:00Z','2026-01-01T01:00Z','incomplete','{}','android')",[sid,uid,'phase5-test-'+sid]);
+  const addSnapshot=(sid,uid)=>c.query("INSERT INTO sleep_session_quiz_snapshots(session_id,quiz_attempt_id,lecture_id,participant_id,phase,score,score_max,submitted_at) VALUES($1,$2,$3,$4,'delayed_post_sleep',1,1,now())",[sid,quiz.rows[0].id,item.lecture_id,uid]);
+  await addSnapshot(sessionA,a);await c.query('SAVEPOINT bad_session_owner');await assert.rejects(addSnapshot(sessionB,a),e=>e.code==='23503'&&e.constraint==='snapshot_session_owner_fkey');await c.query('ROLLBACK TO SAVEPOINT bad_session_owner');
+  await c.query('SAVEPOINT bad_quiz_owner');await assert.rejects(addSnapshot(sessionB,b),e=>e.code==='23503'&&e.constraint==='snapshot_quiz_owner_lecture_fkey');await c.query('ROLLBACK TO SAVEPOINT bad_quiz_owner');
+ }finally{await c.query('ROLLBACK').catch(()=>{});await c.end()}
+});

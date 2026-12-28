@@ -1,3 +1,4 @@
+import StudyPlanPanel from './components/StudyPlanPanel';
 import React, { useState } from 'react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import LectureList from './components/LectureList';
@@ -55,7 +56,7 @@ function AppRoutes() {
         <Route path="/login" element={<Login />} />
         <Route path="/" element={
           <ProtectedRoute>
-            <LectureList preferredIds={currentUser?.preferredLectureIds || []} />
+            <><StudyPlanPanel participantId={currentUser.id} /><LectureList preferredIds={currentUser?.preferredLectureIds || []} /></>
           </ProtectedRoute>
         } />
         <Route path="/lecture/:id" element={
@@ -67,6 +68,9 @@ function AppRoutes() {
           <ProtectedRoute>
             <QuizPage key="pre_sleep" phase="pre_sleep" />
           </ProtectedRoute>
+        } />
+        <Route path="/lecture/:id/delayed-post-sleep-quiz" element={
+          <ProtectedRoute><QuizPage key="delayed_post_sleep" phase="delayed_post_sleep" /></ProtectedRoute>
         } />
         <Route path="/lecture/:id/post-sleep-quiz" element={
           <ProtectedRoute>
@@ -89,3 +93,5 @@ function App() {
 }
 
 export default App;
+
+

@@ -2,7 +2,9 @@ const { calculateStudyDay, isStudyGroup, isTimezone } = require("../utils/study"
 
 // Inputs: five { position, lectureId, quizId, cueId } entries and optional
 // already-persisted orders as lecture-ID arrays. No I/O or randomization.
-function dailyStudyPlan({ startDate, timezone, group, lectures, now, cueOrder = null, quizOrder = null }) {
+function dailyStudyPlan({ startDate, timezone, group, lectures, now, cueOrder = null, quizOrder = null, protocolVersion = "legacy" }) {
+  if (protocolVersion === "ureca-12-day-v2") return revisedPlan({ startDate, timezone, group, lectures, now });
+  if (protocolVersion !== "legacy") throw new RangeError("Unsupported protocol version");
   if (now == null || Number.isNaN(new Date(now).getTime())) throw new RangeError("A valid current instant is required");
   const instant = new Date(now), issues = [];
   const validZone = isTimezone(timezone);
@@ -99,4 +101,51 @@ function dailyStudyPlan({ startDate, timezone, group, lectures, now, cueOrder = 
   plan.configuration.status = issues.length ? "incomplete" : "ready";
   return plan;
 }
+// The revised schedule is displayable only; music playback remains blocked until
+// its nightly plan and order have been persisted and authenticated.
+function revisedPlan(args) {
+  const { VERSION, schedule } = require('./revisedProtocol');
+  const plan = dailyStudyPlan({ ...args, protocolVersion: 'legacy' });
+  plan.study.protocolVersion = VERSION;
+  plan.configuration.issues = plan.configuration.issues.filter(i => i !== 'quiz_metadata_missing' && i !== 'cue_metadata_missing' && i !== 'invalid_quiz_order' && i !== 'invalid_cue_order');
+  const issues = plan.configuration.issues;
+  const none = () => ({ required: false, status: 'not_required', items: [], requiredCount: 0 });
+  plan.video = { required: false, status: 'not_required', item: null };
+  plan.preSleepQuizzes = none(); plan.postSleepQuizzes = none(); plan.dailyQuizzes = none();
+  plan.nightAudio = { required: false, type: 'none', status: 'not_required', cues: [], cueCount: 0 };
+  if (plan.study.status !== 'active') { plan.configuration.status = issues.length ? 'incomplete' : 'ready'; return plan; }
+  const definition = schedule(plan.study.studyDay);
+  const ordered = Array.isArray(args.lectures) && args.lectures.length === 5 ? [...args.lectures].sort((a,b)=>a.position-b.position) : [];
+  const at = n => ordered.find(x=>x.position===n);
+  const quiz = n => {
+    if (n == null) return none();
+    const l=at(n), ok=l && Number.isSafeInteger(l.quizId) && l.quizId > 0;
+    if (!ok && !issues.includes('quiz_metadata_missing')) issues.push('quiz_metadata_missing');
+    return { required:true, status:ok?'ready':'pending_configuration', items:ok?[{position:n,lectureId:l.lectureId,quizId:l.quizId}]:null, requiredCount:1 };
+  };
+  if (definition.video != null) {
+    const l=at(definition.video);
+    plan.video={required:true,status:l?'ready':'pending_configuration',item:l?{position:l.position,lectureId:l.lectureId}:null};
+  }
+  plan.preSleepQuizzes=quiz(definition.preSleepQuiz);
+  plan.postSleepQuizzes=quiz(definition.firstPostSleepQuiz);
+  plan.dailyQuizzes=quiz(definition.delayedPostSleepQuiz);
+  if (definition.whiteNoise) {
+    const isControl=args.group==='CONTROL';
+    const eligible=definition.eligibleCues.map(at);
+    if (!isControl && eligible.some(l=>!l || typeof l.cueId!=='string' || !l.cueId.trim())) issues.push('cue_metadata_missing');
+    plan.nightAudio={required:true,type:isControl?'white_noise':isStudyGroup(args.group)?'music':'pending_group',
+      status:'persisted_plan_required',cues:null,cueCount:isControl?0:eligible.length};
+  }
+  plan.configuration.status=issues.length?'incomplete':'ready';
+  if (issues.length) {
+    if (plan.video.required) { plan.video.status='pending_configuration'; plan.video.item=null; }
+    for (const name of ['preSleepQuizzes','postSleepQuizzes','dailyQuizzes']) {
+      if (plan[name].required) { plan[name].status='pending_configuration'; plan[name].items=null; }
+    }
+    if (plan.nightAudio.required) plan.nightAudio.status='pending_configuration';
+  }
+  return plan;
+}
 module.exports = { dailyStudyPlan };
+

@@ -83,7 +83,7 @@ async function createOrGetStudyOrder({ userId, studyDay, kind, now }, db, option
         "SELECT study_group, study_timezone, to_char(study_start_date, 'YYYY-MM-DD') AS start_date FROM users WHERE id=$1 FOR UPDATE", [userId]);
       if (!userResult.rows.length) throw new StudyOrderError("participant_not_found");
       const u = userResult.rows[0];
-      const existing = await client.query("SELECT id, configuration_snapshot, study_group, protocol_version, to_char(local_plan_date, 'YYYY-MM-DD') AS local_date FROM study_orders WHERE user_id=$1 AND study_day=$2 AND order_kind=$3", [userId, studyDay, kind]);
+      const existing = await client.query("SELECT id, configuration_snapshot, study_group, protocol_version, to_char(local_plan_date, 'YYYY-MM-DD') AS local_date FROM study_orders WHERE user_id=$1 AND study_day=$2 AND order_kind=$3 AND protocol_version=$4", [userId, studyDay, kind, PROTOCOL_VERSION]);
       const mappings = await client.query(`SELECT m.sequence_position AS position, m.lecture_id AS "lectureId",
         q.id AS "quizId", lp.playlist_id AS "cueId",
         (q.id IS NOT NULL AND EXISTS (SELECT 1 FROM quiz_questions qq WHERE qq.quiz_id=q.id)
@@ -129,7 +129,7 @@ async function createOrGetStudyOrder({ userId, studyDay, kind, now }, db, option
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
       const retryable = err.code === "40001" || err.code === "40P01" ||
-        (err.code === "23505" && err.constraint === "study_orders_user_id_study_day_order_kind_key");
+        (err.code === "23505" && ["study_orders_user_id_study_day_order_kind_key", "study_orders_protocol_day_kind_key"].includes(err.constraint));
       if (retryable && attempt < 3) continue;
       throw err;
     } finally { client.release(); }

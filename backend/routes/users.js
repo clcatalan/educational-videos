@@ -1,9 +1,11 @@
-﻿const express = require("express");
+const express = require("express");
 const db = require("../db");
 const { toUser } = require("../serializers/user");
 const { learningCues } = require("../data/learningCues");
 const { getAttentionSessions } = require("../db/attention");
 const { qualityFromScore, nextReview, INITIAL_STATE } = require("../utils/sm2");
+const { calculateStudyDay } = require("../utils/study");
+const { schedule, VERSION: REVISED_PROTOCOL } = require("../services/revisedProtocol");
 
 const router = express.Router();
 
@@ -369,8 +371,8 @@ router.post("/:id/quiz-attempts", async (req, res) => {
   if (!lectureId || !answers || typeof answers !== "object" || Array.isArray(answers)) {
     return res.status(400).json({ message: "lectureId and answers are required" });
   }
-  if (phase !== "pre_sleep" && phase !== "post_sleep") {
-    return res.status(400).json({ message: 'phase must be "pre_sleep" or "post_sleep"' });
+  if (!["pre_sleep", "post_sleep", "delayed_post_sleep"].includes(phase)) {
+    return res.status(400).json({ message: "Invalid quiz phase" });
   }
 
   const client = await db.getClient();
@@ -405,6 +407,27 @@ router.post("/:id/quiz-attempts", async (req, res) => {
 
     await client.query("BEGIN");
 
+    // V2 scheduling and attempt checks are serialized on the participant row.
+    const settings = await client.query(`SELECT to_json(users)->>'protocol_version' AS protocol_version,
+      to_char(study_start_date,'YYYY-MM-DD') AS start_date,study_timezone FROM users WHERE id=$1 FOR UPDATE`,[id]);
+    if (!settings.rows.length) { await client.query('ROLLBACK'); return res.status(404).json({message:'Participant not found'}); }
+    const config=settings.rows[0], revised=config.protocol_version===REVISED_PROTOCOL;
+    if (config.protocol_version && !['legacy','tmr-12-day-v1',REVISED_PROTOCOL].includes(config.protocol_version)) {
+      await client.query('ROLLBACK'); return res.status(409).json({message:'Unsupported study protocol'});
+    }
+    if (!revised && phase==='delayed_post_sleep') { await client.query('ROLLBACK'); return res.status(403).json({message:'Quiz phase is not available'}); }
+    if (revised) {
+      const mapping=await client.query('SELECT sequence_position FROM participant_study_lectures WHERE user_id=$1 AND lecture_id=$2',[id,lectureId]);
+      let study; try { study=calculateStudyDay(config.start_date,config.study_timezone,new Date()); } catch { study=null; }
+      const definition=study?.status==='active'?schedule(study.studyDay):null;
+      const expected=phase==='pre_sleep'?definition?.preSleepQuiz:phase==='post_sleep'?definition?.firstPostSleepQuiz:definition?.delayedPostSleepQuiz;
+      if (!mapping.rows.length || expected==null || mapping.rows[0].sequence_position!==expected) { await client.query('ROLLBACK'); return res.status(403).json({message:'Quiz is not scheduled today'}); }
+      const previous=await client.query('SELECT phase FROM quiz_attempts WHERE user_id=$1 AND lecture_id=$2',[id,lectureId]);
+      const phases=new Set(previous.rows.map(row=>row.phase));
+      if (phases.has(phase) || (phase!=='pre_sleep'&&!phases.has('pre_sleep')) || (phase==='delayed_post_sleep'&&!phases.has('post_sleep'))) {
+        await client.query('ROLLBACK'); return res.status(409).json({message:'Required quiz attempt is missing or already completed'});
+      }
+    }
     // Pre-sleep: allowed once per finished viewing of the lecture.
     // Post-sleep: allowed once per pre-sleep submission.
     // Locking the watched row makes concurrent submissions wait, so the
@@ -426,7 +449,7 @@ router.post("/:id/quiz-attempts", async (req, res) => {
        FOR UPDATE OF w`,
       [id, lectureId]
     );
-    const allowed = gate.rows[0]?.[phase === "post_sleep" ? "can_post_sleep" : "can_pre_sleep"];
+    const allowed = revised && phase === "delayed_post_sleep" ? !!gate.rows[0] : gate.rows[0]?.[phase === "post_sleep" ? "can_post_sleep" : "can_pre_sleep"];
     if (!allowed) {
       await client.query("ROLLBACK");
       return res.status(403).json({
@@ -437,12 +460,12 @@ router.post("/:id/quiz-attempts", async (req, res) => {
     }
 
     // Post-sleep results are recorded only; they don't touch SM-2
-    if (phase === "post_sleep") {
+    if (phase === "post_sleep" || phase === "delayed_post_sleep") {
       const attempt = await client.query(
         `INSERT INTO quiz_attempts (user_id, lecture_id, phase, correct, total, score_pct)
-         VALUES ($1, $2, 'post_sleep', $3, $4, $5)
+         VALUES ($1, $2, $6, $3, $4, $5)
          RETURNING id`,
-        [id, lectureId, correct, total, scorePct]
+        [id, lectureId, correct, total, scorePct, phase]
       );
       await client.query(
         `INSERT INTO quiz_attempt_answers (attempt_id, question_id, option_id)
@@ -554,4 +577,7 @@ router.get("/:id/reviews", async (req, res) => {
 });
 
 module.exports = router;
+
+
+
 

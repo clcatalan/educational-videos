@@ -90,7 +90,7 @@ async function withServer(principal, callbacks, run) {
 const ready={study:{status:"active",studyDay:8},configuration:{status:"ready",issues:[]}};
 test("router requires verified identity and ownership and is not mounted by default",async()=>{
   assert.throws(()=>createStudyPlanRouter({db:{getClient(){}}}),TypeError);
-  const fs=require("node:fs"); assert.ok(!fs.readFileSync(require.resolve("../server"),"utf8").includes("createStudyPlanRouter"));
+  const fs=require("node:fs"); assert.ok(fs.readFileSync(require.resolve("../server"),"utf8").includes("verifyPrincipal:security.verifyPrincipal"));
   const cb={readPlan:async()=>ready,createOrder:async()=>({created:true})};
   await withServer(null,cb,async call=>assert.equal((await call("GET","/7/study-plan",undefined,{"x-user-id":"7"})).status,401));
   await withServer({userId:8,isAdmin:false},cb,async call=>assert.equal((await call("GET","/7/study-plan")).status,403));

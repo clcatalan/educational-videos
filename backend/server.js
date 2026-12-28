@@ -8,8 +8,13 @@ const sleepStageRoutes = require("./routes/sleepStage");
 
 const app = express();
 const PORT = process.env.PORT || 5001;
+const HOST = process.env.HOST || '127.0.0.1';
 const assignmentRoutes = require("./routes/assignments");
-const authRoutes = require("./routes/auth");
+const { securityMiddleware } = require('./services/securityMiddleware');
+const { createEnrollmentRouter } = require('./routes/enrollment');
+const { createStudyPlanRouter } = require('./routes/studyPlan');
+const { createSleepResearchRouter } = require('./routes/sleepResearch');
+const security = securityMiddleware(db);
 const userRoutes = require("./routes/users");
 const adminRoutes = require("./routes/admin");
 
@@ -20,7 +25,7 @@ app.use('/study-audio', express.static(
   path.resolve(__dirname, '../frontend/public/audio'),
   { dotfiles: 'deny', fallthrough: false, index: false }
 ));
-app.use("/api/sleep-stage", sleepStageRoutes);
+app.use("/api/sleep-stage", security.authenticate, security.admin, sleepStageRoutes);
 
 const toLecture = row => ({
   id: row.id,
@@ -113,16 +118,35 @@ app.get('/api/categories', async (req, res) => {
 });
 
 app.use("/api/playlists", playlistRoutes);
-app.use("/api/assignments", assignmentRoutes);
+app.use("/api/assignments", security.authenticate, security.admin, assignmentRoutes);
 console.log("Assignments route loaded");
-app.use("/api/auth", authRoutes);
+// Username-only legacy login/register cannot establish identity.
+app.use('/api/auth/login', (req,res) => res.status(410).json({message:'Verified enrollment required'}));
+app.use('/api/auth/register', (req,res) => res.status(410).json({message:'Verified enrollment required'}));
+app.use('/api/auth', createEnrollmentRouter({db,verifyPrincipal:security.verifyPrincipal}));
+app.use('/api/users/:id', security.authenticate, security.owner);
+app.use('/api/users', createStudyPlanRouter({db,verifyPrincipal:security.verifyPrincipal}));
+// Explicitly opt in only after the isolated migration, credential and security review.
+let asleepTransport = null;
+if (process.env.ASLEEP_IDENTITY_PROVISIONING_ENABLED === 'true') {
+  const {createAsleepIdentityRouter}=require('./routes/asleepIdentity');
+  const {createAsleepIdentityRepository}=require('./services/asleepIdentityRepository');
+  const {createAsleepApiTransport}=require('./services/asleepApiTransport');
+  asleepTransport=createAsleepApiTransport({apiKey:process.env.ASLEEP_SERVER_API_KEY});
+  app.use('/api/asleep-identity',createAsleepIdentityRouter({
+    verifyPrincipal:security.verifyPrincipal, repository:createAsleepIdentityRepository(db),
+    transport:asleepTransport
+  }));
+}
+app.use('/api/research', createSleepResearchRouter({db,verifyPrincipal:security.verifyPrincipal,asleepTransport}));
 app.use("/api/users", userRoutes);
-app.use("/api/admin", adminRoutes);
+app.use("/api/admin", security.authenticate, security.admin, adminRoutes);
 
 
-app.listen(PORT, () => {
-  console.log(`Server is running on http://localhost:${PORT}`);
+app.listen(PORT, HOST, () => {
+  console.log(`Server is running on http://${HOST}:${PORT}`);
 });
+
 
 
 

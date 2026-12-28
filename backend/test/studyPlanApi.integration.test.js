@@ -23,9 +23,9 @@ test("guarded PostgreSQL API integration", async () => {
     const participants=(await pool.query("SELECT id,username FROM users WHERE username IN ('phase2_fixture_control_a','phase2_fixture_standard')")).rows;
     assert.equal(participants.length,2,"run test fixture setup");
     const id=name=>participants.find(p=>p.username==="phase2_fixture_"+name).id;
-    const initial=(await pool.query("SELECT count(*)::int n FROM study_orders WHERE user_id=ANY($1::int[])",[participants.map(p=>p.id)])).rows[0].n;
+    const initial=(await pool.query("SELECT count(*)::int n FROM study_orders WHERE (user_id=$1 AND study_day=10 AND order_kind='daily_quizzes') OR (user_id=$2 AND study_day=8 AND order_kind='night_cues')",[id('control_a'),id('standard')])).rows[0].n;
     assert.equal(initial,0,"use clean fixtures");
-    let instant=new Date("2026-01-08T12:00:00Z");
+    let instant=new Date("2026-01-10T12:00:00Z");
     const app=express();app.use(express.json());
     app.use("/api/users",createStudyPlanRouter({db:{getClient:()=>pool.connect()},
       verifyPrincipal:async()=>({userId:id("control_a"),isAdmin:true}),clock:()=>instant}));
@@ -38,12 +38,12 @@ test("guarded PostgreSQL API integration", async () => {
       assert.equal(r.status,200);assert.equal(r.body.dailyQuizzes.status,"persisted_order_required");
       assert.ok(!JSON.stringify(r.body).includes("is_correct"));
     }
-    assert.equal((await pool.query("SELECT count(*)::int n FROM study_orders WHERE user_id=ANY($1::int[])",[participants.map(p=>p.id)])).rows[0].n,0);
+    assert.equal((await pool.query("SELECT count(*)::int n FROM study_orders WHERE user_id=$1 AND study_day=10 AND order_kind='daily_quizzes'",[id('control_a')])).rows[0].n,0);
     const control=await Promise.all(Array.from({length:3},()=>call("control_a","POST","study-orders",{kind:"daily_quizzes"})));
     assert.deepEqual(control.map(r=>r.status).sort(),[200,200,201]);
     const ordered=await call("control_a","GET","study-plan");
     assert.equal(ordered.body.dailyQuizzes.status,"ready");assert.equal(ordered.body.dailyQuizzes.items.length,5);
-    instant=new Date("2026-01-07T12:00:00Z");
+    instant=new Date("2026-01-08T12:00:00Z");
     assert.equal((await call("standard","GET","study-plan")).body.nightAudio.status,"persisted_order_required");
     const night=await call("standard","POST","study-orders",{kind:"night_cues"});
     assert.equal(night.status,201);

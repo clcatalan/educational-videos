@@ -1,3 +1,4 @@
+import { apiFetch } from '../utils/api';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -24,6 +25,7 @@ function seededShuffle(items, seed) {
 const PHASES = {
   pre_sleep: { title: 'Pre-sleep quiz' },
   post_sleep: { title: 'Post-sleep quiz' },
+  delayed_post_sleep: { title: 'Delayed post-sleep quiz' },
 };
 
 /*
@@ -58,7 +60,7 @@ function QuizPage({ phase }) {
 
   const questions = useMemo(() => {
     const original = quiz?.questions ?? [];
-    return phase === 'post_sleep' ? seededShuffle(original, Number(id)) : original;
+    return phase !== 'pre_sleep' ? seededShuffle(original, Number(id)) : original;
   }, [quiz, phase, id]);
   const answeredCount = Object.keys(answers).length;
   const allAnswered = questions.length > 0 && answeredCount === questions.length;
@@ -67,7 +69,7 @@ function QuizPage({ phase }) {
     setSubmitting(true);
     setError('');
     try {
-      const response = await fetch(`/api/users/${currentUser.id}/quiz-attempts`, {
+      const response = await apiFetch(`/api/users/${currentUser.id}/quiz-attempts`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ lectureId: Number(id), phase, answers }),
@@ -103,7 +105,7 @@ function QuizPage({ phase }) {
     return (
       <div className="error-container">
         <h2>{blocked}</h2>
-        {phase === 'post_sleep' ? (
+        {phase !== 'pre_sleep' ? (
           <button onClick={() => navigate('/')}>Back to Lectures</button>
         ) : (
           <button onClick={() => navigate(`/lecture/${id}`)}>Go to the lecture</button>
@@ -171,3 +173,5 @@ function QuizPage({ phase }) {
 }
 
 export default QuizPage;
+
+

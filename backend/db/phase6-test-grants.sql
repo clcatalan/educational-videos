@@ -1,0 +1,9 @@
+BEGIN;
+DO $$ BEGIN
+ IF current_database()<>'tmr_phase1_test' OR current_user<>'postgres' OR inet_server_addr() IS NULL OR inet_client_addr() IS NULL OR NOT (inet_server_addr() <<= inet '127.0.0.0/8' OR inet_server_addr()=inet '::1') OR NOT (inet_client_addr() <<= inet '127.0.0.0/8' OR inet_client_addr()=inet '::1') THEN RAISE EXCEPTION 'Wrong target'; END IF;
+END $$;
+GRANT SELECT,INSERT ON public.participant_enrollment_invites TO sc3020_tester;
+GRANT UPDATE(redeemed_at,revoked_at) ON public.participant_enrollment_invites TO sc3020_tester;
+GRANT INSERT ON public.participant_access_tokens TO sc3020_tester;
+GRANT UPDATE(revoked_at) ON public.participant_access_tokens TO sc3020_tester;
+COMMIT;

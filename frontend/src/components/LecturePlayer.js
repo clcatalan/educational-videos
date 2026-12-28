@@ -1,3 +1,4 @@
+import { apiFetch } from '../utils/api';
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import LearningCue from "./LearningCue";
@@ -76,7 +77,7 @@ function LecturePlayer() {
   const logCueEvent = (event, playlistId, { videoTime, audioPlaying } = {}) => {
     if (!playlistId) return;
 
-    fetch(`/api/users/${currentUser.id}/cue-logs`, {
+    apiFetch(`/api/users/${currentUser.id}/cue-logs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ lectureId: lecture.id, playlistId, event, videoTime, audioPlaying }),
@@ -162,7 +163,7 @@ function LecturePlayer() {
                   }
                   // Turns the camera off and records the attention score
                   tracker.finish();
-                  fetch(`/api/users/${currentUser.id}/watched`, {
+                  apiFetch(`/api/users/${currentUser.id}/watched`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ lectureId: lecture.id }),
@@ -284,3 +285,4 @@ function LecturePlayer() {
 }
 
 export default LecturePlayer;
+

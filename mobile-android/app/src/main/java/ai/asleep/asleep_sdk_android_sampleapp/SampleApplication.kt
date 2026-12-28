@@ -1,4 +1,4 @@
-package ai.asleep.asleep_sdk_android_sampleapp
+﻿package ai.asleep.asleep_sdk_android_sampleapp
 
 import android.app.Application
 import dagger.hilt.android.HiltAndroidApp
@@ -16,5 +16,6 @@ class SampleApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        ai.asleep.asleep_sdk_android_sampleapp.sleep.JournalSyncJob.schedule(this)
     }
 }

@@ -28,7 +28,7 @@ async function readStudyPlan(userId, now, db, options = {}) {
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const user = await client.query(`SELECT study_group, study_timezone,
-      to_char(study_start_date,'YYYY-MM-DD') AS start_date FROM users WHERE id=$1`, [userId]);
+      to_char(study_start_date,'YYYY-MM-DD') AS start_date, to_json(users)->>'protocol_version' AS protocol_version FROM users WHERE id=$1`, [userId]);
     if (!user.rows.length) { await client.query("ROLLBACK"); return null; }
     const u = user.rows[0];
     const result = await client.query(`SELECT m.sequence_position AS position, m.lecture_id AS "lectureId",
@@ -43,9 +43,9 @@ async function readStudyPlan(userId, now, db, options = {}) {
     const raw = result.rows;
     const lectures = raw.map(l => ({ position: l.position, lectureId: l.lectureId,
       quizId: l.quizReady ? l.quizId : null, cueId: validCue(l.cueId, catalog, assetExists) ? l.cueId : null }));
-    const args = { startDate: u.start_date, timezone: u.study_timezone, group: u.study_group, lectures, now };
+    const args = { startDate: u.start_date, timezone: u.study_timezone, group: u.study_group, lectures, now, protocolVersion: u.protocol_version || "legacy" };
     let plan = dailyStudyPlan(args);
-    if (plan.study.status === "active") {
+    if (plan.study.status === "active" && args.protocolVersion === "legacy") {
       let metadataProblem = null;
       if (u.study_group === "STANDARD_TMR" && plan.study.studyDay >= 7 && plan.study.studyDay <= 11 && raw.length === 5) {
         try {
@@ -58,7 +58,7 @@ async function readStudyPlan(userId, now, db, options = {}) {
       }
       const orders = await client.query(`SELECT id,study_day,order_kind,study_group,protocol_version,
         to_char(local_plan_date,'YYYY-MM-DD') AS local_date,configuration_snapshot
-        FROM study_orders WHERE user_id=$1 AND study_day=$2 ORDER BY order_kind`, [userId, plan.study.studyDay]);
+        FROM study_orders WHERE user_id=$1 AND study_day=$2 AND protocol_version='tmr-12-day-v1' ORDER BY order_kind`, [userId, plan.study.studyDay]);
       let problem = null;
       for (const order of orders.rows) {
         let snapshot;
@@ -90,3 +90,4 @@ async function readStudyPlan(userId, now, db, options = {}) {
   } finally { client.release(); }
 }
 module.exports = { readStudyPlan };
+

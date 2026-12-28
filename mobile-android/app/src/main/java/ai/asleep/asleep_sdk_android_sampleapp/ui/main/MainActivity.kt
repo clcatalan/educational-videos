@@ -49,7 +49,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         permissionManager = PermissionManager(this)
-        studyApiClient = StudyApiClient(BuildConfig.STUDY_API_BASE_URL.trimEnd('/'))
+        studyApiClient = StudyApiClient(applicationContext, BuildConfig.STUDY_API_BASE_URL.trimEnd('/'))
         calibrationAudioPlayer = TmrAudioPlayer(this)
         setPermissionObserver()
         setStudyFlowListeners()
@@ -145,10 +145,7 @@ class MainActivity : AppCompatActivity() {
     private fun setStudyFlowListeners() {
         binding.btnLoadStudy.setOnClickListener {
             val username = binding.etParticipantUsername.text.toString().trim()
-            if (username.isBlank()) {
-                showStudyError(getString(R.string.participant_username_required))
-                return@setOnClickListener
-            }
+
 
             setStudyLoading(true)
             studyApiClient.loginAndLoadLatestStudy(
@@ -157,6 +154,10 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         setStudyLoading(false)
                         latestStudy = study
+                        studyApiClient.loadProvisionedSdkIdentity(
+                            onSuccess = { id -> runOnUiThread { if (!asleepViewModel.setVerifiedSdkIdentity(id)) showStudyError("Finish the current sleep session before switching participant.") } },
+                            onError = { message -> runOnUiThread { showStudyError(message) } }
+                        )
                         binding.tvLatestLectureTitle.text = study.title
                         binding.studyLoginContainer.visibility = View.GONE
                         binding.quizConfirmationContainer.visibility = View.VISIBLE
@@ -192,7 +193,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.btnQuizYes.setOnClickListener { showSleepSetup() }
+        binding.btnQuizYes.setOnClickListener { showStudyError("Quiz completion must be verified by the study server before continuing.") }
     }
 
     private fun setStudyLoading(loading: Boolean) {
@@ -375,3 +376,4 @@ class MainActivity : AppCompatActivity() {
         const val STUDY_GROUP_CONTROL = "CONTROL"
     }
 }
+

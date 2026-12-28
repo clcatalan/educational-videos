@@ -2,6 +2,8 @@ package ai.asleep.asleep_sdk_android_sampleapp.ui.main
 
 import ai.asleep.asleep_sdk_android_sampleapp.R
 import ai.asleep.asleep_sdk_android_sampleapp.service.TmrMonitoringService
+import ai.asleep.asleep_sdk_android_sampleapp.sleep.SdkReportCollector
+import ai.asleep.asleep_sdk_android_sampleapp.sleep.SleepJournal
 import ai.asleep.asleep_sdk_android_sampleapp.ui.Constants
 import ai.asleep.asleep_sdk_android_sampleapp.ui.Constants.MIN_TRACKING_MINUTES
 import ai.asleep.asleep_sdk_android_sampleapp.utils.AsleepError
@@ -35,6 +37,18 @@ class AsleepViewModel @Inject constructor(
     val asleepUserId: LiveData<String?> get() = _asleepUserId
 
     private var _asleepConfig = MutableLiveData<AsleepConfig?>(null)
+    private var verifiedSdkUserId: String? = null
+    fun setVerifiedSdkIdentity(id: String): Boolean {
+        require(id.isNotBlank())
+        if (_asleepConfig.value != null && _asleepUserId.value != id) {
+            if (Asleep.isSleepTrackingAlive(applicationContext)) return false
+            _asleepConfig.value = null
+            _asleepUserId.value = null
+            _asleepState.value = AsleepState.STATE_IDLE
+        }
+        verifiedSdkUserId = id
+        return true
+    }
     private var studyGroup: String? = null
     private var cueId: String? = null
     private var cueUrl: String? = null
@@ -50,7 +64,7 @@ class AsleepViewModel @Inject constructor(
     private val asleepTrackingListener = object: Asleep.AsleepTrackingListener {
         override fun onStart(sessionId: String) {
             _asleepState.value = AsleepState.STATE_TRACKING_STARTED
-            startTmrMonitoring()
+            startTmrMonitoring(sessionId)
         }
 
         override fun onPerform(sequence: Int) {
@@ -61,8 +75,11 @@ class AsleepViewModel @Inject constructor(
         }
 
         override fun onFinish(sessionId: String?) {
-            stopTmrMonitoring()
+            stopTmrMonitoring(sessionId, asleepState.value !is AsleepState.STATE_ERROR)
             _sessionId.value = sessionId
+            if (sessionId != null) _asleepConfig.value?.let { config ->
+                SdkReportCollector(applicationContext).request(Asleep.createReports(config), sessionId)
+            }
 
             if (asleepState.value is AsleepState.STATE_ERROR) {
                 // Exit(Finish) due to Error
@@ -115,7 +132,7 @@ class AsleepViewModel @Inject constructor(
 
         if (_asleepConfig.value == null) {
             _asleepState.value = AsleepState.STATE_INITIALIZING
-            val storedUserId = PreferenceHelper.getAsleepUserId(applicationContext)
+            val storedUserId = verifiedSdkUserId ?: run { _asleepState.value = AsleepState.STATE_IDLE; return }
             Asleep.initAsleepConfig(
                 context = applicationContext,
                 apiKey = Constants.ASLEEP_API_KEY,
@@ -130,8 +147,20 @@ class AsleepViewModel @Inject constructor(
                     }
 
                     override fun onSuccess(userId: String?, asleepConfig: AsleepConfig?) {
+                        if (userId == null || userId != verifiedSdkUserId || asleepConfig == null) {
+                            _asleepState.value = AsleepState.STATE_ERROR(AsleepError(0, "SDK identity mismatch")); return
+                        }
                         _asleepConfig.value = asleepConfig
                         _asleepUserId.value = userId
+                        if (!Asleep.isSleepTrackingAlive(applicationContext)) {
+                            val pending = SleepJournal(applicationContext).use { journal ->
+                                journal.markInterrupted()
+                                journal.pendingReportSdkIds(userId)
+                            }
+                            val reports = Asleep.createReports(asleepConfig)
+                            val collector = SdkReportCollector(applicationContext)
+                            pending.forEach { collector.request(reports, it) }
+                        }
                         userId?.let { PreferenceHelper.putAsleepUserId(applicationContext, it) }
                         _asleepState.value = AsleepState.STATE_INITIALIZED
                     }
@@ -163,11 +192,11 @@ class AsleepViewModel @Inject constructor(
         if (Asleep.isSleepTrackingAlive(applicationContext)) {
             _asleepState.value = AsleepState.STATE_TRACKING_STOPPING
             Asleep.endSleepTracking()
-            stopTmrMonitoring()
         }
     }
 
     fun connectSleepTracking() {
+        if (verifiedSdkUserId == null || PreferenceHelper.getAsleepUserId(applicationContext) != verifiedSdkUserId) return
         Asleep.connectSleepTracking(asleepTrackingListener)
         _asleepUserId.value = PreferenceHelper.getAsleepUserId(applicationContext)
         _asleepState.value = AsleepState.STATE_TRACKING_STARTED
@@ -184,20 +213,23 @@ class AsleepViewModel @Inject constructor(
         audioVolume = volume.coerceIn(0f, 1f)
     }
 
-    private fun startTmrMonitoring() {
+    private fun startTmrMonitoring(sdkSessionId: String? = null) {
         val intent = Intent(applicationContext, TmrMonitoringService::class.java).apply {
             action = TmrMonitoringService.ACTION_START
             putExtra(TmrMonitoringService.EXTRA_STUDY_GROUP, studyGroup)
             putExtra(TmrMonitoringService.EXTRA_CUE_ID, cueId)
             putExtra(TmrMonitoringService.EXTRA_CUE_URL, cueUrl)
             putExtra(TmrMonitoringService.EXTRA_AUDIO_VOLUME, audioVolume)
+            putExtra(TmrMonitoringService.EXTRA_SDK_SESSION_ID, sdkSessionId)
         }
         ContextCompat.startForegroundService(applicationContext, intent)
     }
 
-    private fun stopTmrMonitoring() {
+    private fun stopTmrMonitoring(sdkSessionId: String?, successful: Boolean) {
         val intent = Intent(applicationContext, TmrMonitoringService::class.java).apply {
             action = TmrMonitoringService.ACTION_STOP
+            putExtra(TmrMonitoringService.EXTRA_SDK_SESSION_ID, sdkSessionId)
+            putExtra(TmrMonitoringService.EXTRA_SDK_FINISH_SUCCESS, successful)
         }
         ContextCompat.startForegroundService(applicationContext, intent)
     }
@@ -237,6 +269,7 @@ class AsleepViewModel @Inject constructor(
 
     // call beginTracking() in initAsleepConfig()'s onSuccess callback
     fun beginAutoSleepTracking(storedUserId: String?) {
+        if (verifiedSdkUserId == null || storedUserId != verifiedSdkUserId) return
         Asleep.initAsleepConfig(
             context = applicationContext,
             apiKey = Constants.ASLEEP_API_KEY,
@@ -251,6 +284,9 @@ class AsleepViewModel @Inject constructor(
                 }
 
                 override fun onSuccess(userId: String?, asleepConfig: AsleepConfig?) {
+                    if (userId == null || userId != verifiedSdkUserId || asleepConfig == null) {
+                        _asleepState.value = AsleepState.STATE_ERROR(AsleepError(0, "SDK identity mismatch")); return
+                    }
                     _asleepConfig.value = asleepConfig
                     _asleepUserId.value = userId
                     userId?.let { PreferenceHelper.putAsleepUserId(applicationContext, it) }

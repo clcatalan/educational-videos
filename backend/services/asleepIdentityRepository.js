@@ -1,0 +1,39 @@
+// Claim ownership is persisted before the external request. Unknown outcomes never retry automatically.
+function createAsleepIdentityRepository(db) {
+  if (!db || typeof db.getClient !== 'function') throw new TypeError('Database client required');
+  async function tx(fn) {
+    const c=await db.getClient();
+    try { await c.query('BEGIN'); const result=await fn(c); await c.query('COMMIT'); return result; }
+    catch(e) { await c.query('ROLLBACK').catch(()=>{}); throw e; } finally { c.release(); }
+  }
+  return {
+    async claim(id) { return tx(async c=>{
+      const inserted=await c.query(`INSERT INTO asleep_identity_claims(participant_id,state) SELECT $1,'pending' WHERE NOT EXISTS (SELECT 1 FROM participant_asleep_identities WHERE participant_id=$1) ON CONFLICT DO NOTHING RETURNING participant_id`,[id]);
+      if(inserted.rowCount) return {status:'claimed'};
+      const r=await c.query('SELECT state,sdk_user_id FROM asleep_identity_claims WHERE participant_id=$1 FOR UPDATE',[id]);
+      if (!r.rows.length) return {status:'uncertain'}; // A pre-existing mapping has no provisioning provenance.
+      return {status:r.rows[0].state,sdkUserId:r.rows[0].sdk_user_id};
+    }); },
+    async saveCreated(id,sdkId) { return tx(async c=>{
+      const r=await c.query("UPDATE asleep_identity_claims SET state='created',sdk_user_id=$2,updated_at=now() WHERE participant_id=$1 AND state='pending' RETURNING participant_id",[id,sdkId]);
+      if(r.rowCount!==1) throw Error('Claim is not pending');
+    }); },
+    async markUncertain(id) { return tx(async c=>{
+      const r=await c.query("UPDATE asleep_identity_claims SET state='uncertain',updated_at=now() WHERE participant_id=$1 AND state='pending' RETURNING participant_id",[id]);
+      if(r.rowCount!==1) throw Error('Claim is not pending');
+    }); },
+    async bind(id,sdkId) { return tx(async c=>{
+      const r=await c.query("SELECT sdk_user_id FROM asleep_identity_claims WHERE participant_id=$1 AND state='created' FOR UPDATE",[id]);
+      if(r.rows.length!==1 || r.rows[0].sdk_user_id!==sdkId) throw Error('Unverified SDK identity');
+      await c.query('INSERT INTO participant_asleep_identities(participant_id,asleep_user_id,verified_at) VALUES($1,$2,now()) ON CONFLICT DO NOTHING',[id,sdkId]);
+      const existing=await c.query('SELECT asleep_user_id FROM participant_asleep_identities WHERE participant_id=$1',[id]);
+      if(existing.rows.length!==1 || existing.rows[0].asleep_user_id!==sdkId) throw Error('Identity binding conflict');
+      await c.query("UPDATE asleep_identity_claims SET state='bound',updated_at=now() WHERE participant_id=$1 AND state='created'",[id]);
+    }); },
+    async lookupBound(id) { return tx(async c=>{
+      const r=await c.query("SELECT i.asleep_user_id FROM participant_asleep_identities i JOIN asleep_identity_claims c ON c.participant_id=i.participant_id AND c.sdk_user_id=i.asleep_user_id AND c.state='bound' WHERE i.participant_id=$1",[id]);
+      return r.rows.length===1?r.rows[0].asleep_user_id:null;
+    }); }
+  };
+}
+module.exports={createAsleepIdentityRepository};

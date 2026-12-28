@@ -1,11 +1,12 @@
 const express = require("express");
 const { readStudyPlan } = require("../db/studyPlans");
 const { createOrGetStudyOrder } = require("../db/studyOrders");
+const { createOrGetRevisedOrder } = require("../db/revisedOrders");
 
 // Deliberately not mounted by server.js. The embedding application must supply
 // an actual verified-identity function; tests inject one without HTTP headers.
 function createStudyPlanRouter({ db, verifyPrincipal, clock = () => new Date(),
-  readPlan = readStudyPlan, createOrder = createOrGetStudyOrder } = {}) {
+  readPlan = readStudyPlan, createOrder = createOrGetStudyOrder, createRevisedOrder = createOrGetRevisedOrder } = {}) {
   if (!db || typeof db.getClient !== "function" || typeof verifyPrincipal !== "function" || typeof clock !== "function")
     throw new TypeError("Database and verified-principal provider are required");
   const router = express.Router();
@@ -42,6 +43,15 @@ function createStudyPlanRouter({ db, verifyPrincipal, clock = () => new Date(),
       const id = res.locals.studyParticipantId;
       const plan = await readPlan(id, now, db);
       if (!plan) return res.status(404).json({ message: "Participant not found" });
+      // The revised baseline order is independent of the unapproved playback policy.
+      if (plan.study.protocolVersion === 'ureca-12-day-v2') {
+        if (plan.study.status !== 'active' || plan.configuration.status !== 'ready' ||
+            plan.study.group !== 'STANDARD_TMR' || req.body.kind !== 'night_cues' ||
+            !plan.nightAudio?.required)
+          return res.status(409).json({ message: 'Revised order is not available', code: 'order_not_supported' });
+        const order = await createRevisedOrder({userId:id,studyDay:plan.study.studyDay,now},db);
+        return res.status(order.created ? 201 : 200).json({...order,playbackAuthorized:false});
+      }
       if (plan.study.status !== "active" || plan.configuration.status !== "ready")
         return res.status(409).json({ message: "Study configuration is not ready", code: "configuration_not_ready" });
       const order = await createOrder({ userId: id, studyDay: plan.study.studyDay, kind: req.body.kind, now }, db);

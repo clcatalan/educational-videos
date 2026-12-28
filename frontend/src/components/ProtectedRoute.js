@@ -3,7 +3,9 @@ import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
 function ProtectedRoute({ children }) {
-  const { currentUser } = useAuth();
+  const { currentUser, loading } = useAuth();
+
+  if (loading) return <p>Checking your session...</p>;
 
   if (!currentUser) {
     return <Navigate to="/login" replace />;
@@ -13,3 +15,4 @@ function ProtectedRoute({ children }) {
 }
 
 export default ProtectedRoute;
+

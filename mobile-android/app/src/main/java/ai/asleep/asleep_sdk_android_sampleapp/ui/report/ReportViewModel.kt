@@ -1,6 +1,12 @@
 package ai.asleep.asleep_sdk_android_sampleapp.ui.report
 
 import ai.asleep.asleep_sdk_android_sampleapp.ui.Constants
+import ai.asleep.asleep_sdk_android_sampleapp.sleep.SleepJournal
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import ai.asleep.asleep_sdk_android_sampleapp.utils.AsleepError
 import ai.asleep.asleep_sdk_android_sampleapp.utils.getOneWeekAgoDateString
 import ai.asleep.asleep_sdk_android_sampleapp.utils.getTodayString
@@ -44,6 +50,25 @@ class ReportViewModel @Inject constructor(
     private var _currentReport = MutableLiveData<Report?>()
     val currentReport: LiveData<Report?> get() = _currentReport
 
+    private fun persistResearchReport(report: Report) {
+        val session = report.session ?: return
+        val id = session.id ?: return
+        if (session.endTime == null || session.state != "COMPLETE") return
+        val at = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }.format(Date())
+        // Keep the SDK's field names and native units; no inferred statistics.
+        val data = JSONObject().put("sdkVersion", "3.2.1").put("missingDataRatio", report.missingDataRatio.toDouble())
+            .put("sessionId", id).put("startTime", session.startTime).put("endTime", session.endTime)
+            .put("state", session.state).put("timezone", report.timezone)
+        report.stat?.let { stat ->
+            val metrics = JSONObject().put("timeInSleep", stat.timeInSleep).put("timeInWake", stat.timeInWake)
+                .put("timeInLight", stat.timeInLight).put("timeInDeep", stat.timeInDeep)
+                .put("timeInRem", stat.timeInRem).put("sleepEfficiency", stat.sleepEfficiency)
+            data.put("stat", metrics)
+        }
+        SleepJournal(applicationContext).use { it.storeReportIfUnique(id, at, data, session.startTime, session.sleepStages) }
+    }
     fun clearAsleepError() {
         _asleepErrorCode.value = null
     }
@@ -69,7 +94,8 @@ class ReportViewModel @Inject constructor(
 
                 override fun onSuccess(report: Report?) {
                     Log.d(TAG, "onSuccess: $report")
-                    _currentReport.value = report
+                    report?.let(::persistResearchReport)
+                _currentReport.value = report
                     getLatestReportInList()
                 }
             })
@@ -85,6 +111,7 @@ class ReportViewModel @Inject constructor(
             }
 
             override fun onSuccess(report: Report?) {
+                report?.let(::persistResearchReport)
                 _currentReport.value = report
             }
         })

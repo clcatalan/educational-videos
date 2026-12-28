@@ -29,12 +29,12 @@ function Login() {
   return (
     <div className="login-container">
       <form className="login-box" onSubmit={handleSubmit}>
-        <h2>Log In</h2>
-        <p className="login-subtitle">Enter your username to access the platform</p>
+        <h2>Join the study</h2>
+        <p className="login-subtitle">Enter your one-time invitation code</p>
 
         <input
           type="text"
-          placeholder="Username"
+          placeholder="Invitation code"
           value={username}
           onChange={(e) => setUsername(e.target.value)}
           autoFocus
@@ -51,3 +51,4 @@ function Login() {
 }
 
 export default Login;
+
