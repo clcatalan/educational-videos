@@ -26,6 +26,26 @@ function createSleepResearchRouter({ db, verifyPrincipal, asleepTransport = null
     try { const p = await verifyPrincipal(req); if (!p || !Number.isSafeInteger(p.userId) || p.userId <= 0) return res.status(401).json({message:'Authentication required'}); res.locals.principal=p; next(); }
     catch { res.status(401).json({message:'Authentication required'}); }
   });
+  // Recording setup is checked against server-owned identity and today's scheduled quiz attempts.
+  // This response never authorizes audio playback.
+  router.get('/recording-readiness', async(req,res)=>{
+    const c=await db.getClient().catch(()=>null);if(!c)return res.status(503).json({message:'Recording readiness unavailable'});
+    try{
+      await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const q=await c.query(`SELECT u.study_group,u.protocol_version,u.study_timezone,to_char(u.study_start_date,'YYYY-MM-DD') AS start_date,i.asleep_user_id
+        FROM users u JOIN participant_asleep_identities i ON i.participant_id=u.id
+        JOIN asleep_identity_claims a ON a.participant_id=i.participant_id AND a.sdk_user_id=i.asleep_user_id AND a.state='bound' WHERE u.id=$1`,[res.locals.principal.userId]);
+      const u=q.rows[0];
+      if(q.rows.length!==1||u.protocol_version!==REVISED_PROTOCOL||!['CONTROL','STANDARD_TMR','ADAPTIVE_TMR'].includes(u.study_group)||!isTimezone(u.study_timezone)||!u.start_date){await c.query('ROLLBACK');return res.status(409).json({message:'Verified study identity required'});}
+      const day=calculateStudyDay(u.start_date,u.study_timezone,new Date());
+      if(day.status!=='active'||!revisedSchedule(day.studyDay).whiteNoise){await c.query('ROLLBACK');return res.status(409).json({message:'No recording night is scheduled'});}
+      const mapping=(await c.query('SELECT sequence_position,lecture_id FROM participant_study_lectures WHERE user_id=$1 ORDER BY sequence_position',[res.locals.principal.userId])).rows;
+      if(mapping.length!==5||mapping.some((x,i)=>x.sequence_position!==i+1)||new Set(mapping.map(x=>x.lecture_id)).size!==5){await c.query('ROLLBACK');return res.status(409).json({message:'Study assignments incomplete'});}
+      const definition=revisedSchedule(day.studyDay), required=[[definition.preSleepQuiz,'pre_sleep'],[definition.firstPostSleepQuiz,'post_sleep'],[definition.delayedPostSleepQuiz,'delayed_post_sleep']].filter(([position])=>position!=null);
+      for(const [position,phase] of required){const attempt=await c.query('SELECT 1 FROM quiz_attempts WHERE user_id=$1 AND lecture_id=$2 AND phase=$3 LIMIT 1',[res.locals.principal.userId,mapping[position-1].lecture_id,phase]);if(!attempt.rows.length){await c.query('COMMIT');return res.json({ready:false,playbackAuthorized:false});}}
+      await c.query('COMMIT');return res.json({ready:true,sdkUserId:u.asleep_user_id,studyDay:day.studyDay,playbackAuthorized:false});
+    }catch{await c.query('ROLLBACK').catch(()=>{});return res.status(503).json({message:'Recording readiness unavailable'});}finally{c.release();}
+  });
   // Export is restricted to verified administrators and contains research data.
   router.get('/participants/:id/export', async(req,res)=>{
     if(res.locals.principal.isAdmin!==true)return res.status(403).json({message:'Admin access required'});
@@ -36,12 +56,13 @@ function createSleepResearchRouter({ db, verifyPrincipal, asleepTransport = null
       const id=Number(req.params.id);
       const participant=await c.query('SELECT id,study_group,study_start_date,study_timezone,to_json(users)->>\'protocol_version\' AS protocol_version FROM users WHERE id=$1',[id]);
       if(!participant.rows.length){await c.query('ROLLBACK');return res.status(404).json({message:'Participant not found'});}
+      const assignments=await c.query('SELECT sequence_position,lecture_id FROM participant_study_lectures WHERE user_id=$1 ORDER BY sequence_position',[id]);
       const sessions=await c.query('SELECT * FROM sleep_sessions WHERE participant_id=$1 ORDER BY started_at,id',[id]);
       const events=await c.query('SELECT e.* FROM sleep_events e JOIN sleep_sessions s ON s.id=e.session_id WHERE s.participant_id=$1 ORDER BY e.observed_at,e.event_id',[id]);
       const summaries=await c.query('SELECT x.* FROM sleep_session_summaries x JOIN sleep_sessions s ON s.id=x.session_id WHERE s.participant_id=$1 ORDER BY s.started_at,s.id',[id]);
       const quiz=await c.query('SELECT id,lecture_id,phase,correct,total,score_pct,submitted_at FROM quiz_attempts WHERE user_id=$1 ORDER BY submitted_at,id',[id]);
       const snapshots=await c.query('SELECT x.* FROM sleep_session_quiz_snapshots x JOIN sleep_sessions s ON s.id=x.session_id WHERE s.participant_id=$1 ORDER BY x.session_id,x.quiz_attempt_id',[id]);
-      await c.query('COMMIT');return res.json({participant:participant.rows[0],sessions:sessions.rows,events:events.rows,summaries:summaries.rows,quizAttempts:quiz.rows,quizSnapshots:snapshots.rows});
+      await c.query('COMMIT');return res.json({participant:participant.rows[0],assignedVideos:assignments.rows,sessions:sessions.rows,events:events.rows,summaries:summaries.rows,quizAttempts:quiz.rows,quizSnapshots:snapshots.rows});
     }catch{await c.query('ROLLBACK').catch(()=>{});return res.status(500).json({message:'Unable to export research data'})}finally{c.release()}
   });
   // Participant identifiers, group and SDK identity are read from the database,

@@ -98,7 +98,11 @@ class TmrMonitoringService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
-                if (isMonitoring) return START_NOT_STICKY
+                if (isMonitoring) {
+                    val sdkId = intent.getStringExtra(EXTRA_SDK_SESSION_ID)?.takeIf { it.isNotBlank() }
+                    if (observedSdkSessionId == null && sdkId != null) attachObservedSdkSession(sdkId)
+                    return START_NOT_STICKY
+                }
                 studyGroup = intent.getStringExtra(EXTRA_STUDY_GROUP)
                 cueId = intent.getStringExtra(EXTRA_CUE_ID)
                 cueUrl = intent.getStringExtra(EXTRA_CUE_URL)
@@ -108,11 +112,15 @@ class TmrMonitoringService : Service() {
                     ).roundToInt()
                 currentVolumePercent = calibratedVolumePercent
                 observedSdkSessionId = intent.getStringExtra(EXTRA_SDK_SESSION_ID)?.takeIf { it.isNotBlank() }
-                localSessionId = journal.start(nowUtc(), PreferenceHelper.getAsleepUserId(applicationContext), studyGroup, calibratedVolumePercent / 100f, observedSdkSessionId)
+                val sdkUserId = PreferenceHelper.getAsleepUserId(applicationContext)
+                val resumed = journal.resumeInterrupted(sdkUserId, observedSdkSessionId)
+                localSessionId = resumed ?: journal.start(nowUtc(), sdkUserId, studyGroup, calibratedVolumePercent / 100f, observedSdkSessionId)
+                if (resumed != null) record("observation_status", JSONObject().put("status", "missing").put("reason", "process_restart"))
                 JournalSyncJob.schedule(applicationContext)
-                audioPlayer.setVolumePercent(currentVolumePercent, "initial_calibration")
+                val volumeReason = if (resumed != null) "restoration_after_restart" else "initial_player_setting"
+                audioPlayer.setVolumePercent(currentVolumePercent, volumeReason)
                 record("volume", JSONObject().put("newPlayerVolume", currentVolumePercent / 100.0)
-                    .put("reason", "initial_calibration"))
+                    .put("reason", volumeReason))
                 val cueUrlPresent = !cueUrl.isNullOrBlank()
                 Log.i(
                     TAG,
@@ -208,7 +216,12 @@ class TmrMonitoringService : Service() {
                         record("observation_status", JSONObject().put("status", "sdk_session_mismatch"))
                         return
                     }
-                    if (observedSdkSessionId == null) observedSdkSessionId = observedId
+                    if (observedSdkSessionId == null && observedId != null && !attachObservedSdkSession(observedId)) {
+                        session.sleepStages?.let { stages -> localSessionId?.let { journal.snapshot(it, nowUtc(), observedId, session.startTime, stages) } }
+                        lastStage = null
+                        record("observation_status", JSONObject().put("status", "sdk_session_mismatch"))
+                        return
+                    }
                     val stages = session.sleepStages
                     if (stages == null || stages.isEmpty()) {
                         record("observation_status", JSONObject().put("status", "missing"))
@@ -221,6 +234,15 @@ class TmrMonitoringService : Service() {
                 }
             }
         )
+    }
+
+    private fun attachObservedSdkSession(sdkId: String): Boolean {
+        val local = localSessionId ?: return false
+        val resolved = journal.attachObservedSession(local, PreferenceHelper.getAsleepUserId(applicationContext), sdkId) ?: return false
+        localSessionId = resolved
+        observedSdkSessionId = sdkId
+        if (resolved != local) record("observation_status", JSONObject().put("status", "missing").put("reason", "process_restart"))
+        return true
     }
 
     private fun handleSleepStage(stage: Int) {

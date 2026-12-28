@@ -4,6 +4,8 @@ DO $$ BEGIN
 END $$;
 GRANT SELECT,INSERT ON public.participant_enrollment_invites TO sc3020_tester;
 GRANT UPDATE(redeemed_at,revoked_at) ON public.participant_enrollment_invites TO sc3020_tester;
-GRANT INSERT ON public.participant_access_tokens TO sc3020_tester;
+GRANT INSERT(token_digest,participant_id,expires_at) ON public.participant_access_tokens TO sc3020_tester;
 GRANT UPDATE(revoked_at) ON public.participant_access_tokens TO sc3020_tester;
+GRANT SELECT,INSERT ON public.enrollment_rate_limits TO sc3020_tester;
+GRANT UPDATE(attempt_count,window_expires_at) ON public.enrollment_rate_limits TO sc3020_tester;
 COMMIT;

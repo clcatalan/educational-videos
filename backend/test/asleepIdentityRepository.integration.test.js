@@ -15,6 +15,10 @@ test('durable claim and binding repository against isolated PostgreSQL temporary
   await assert.rejects(repo.bind(102,'synthetic-id'));
   assert.equal((await repo.claim(102)).status,'claimed');await repo.markUncertain(102);assert.equal((await repo.claim(102)).status,'uncertain');await assert.rejects(repo.saveCreated(102,'other'));
   await c.query("INSERT INTO participant_asleep_identities VALUES(103,'preexisting',now())");assert.equal((await repo.claim(103)).status,'uncertain');assert.equal(await repo.lookupBound(103),null);
+  await c.query("INSERT INTO asleep_identity_claims(participant_id,state,sdk_user_id) VALUES(104,'bound','claim-only'),(105,'bound','claim-mismatch')");
+  await c.query("INSERT INTO participant_asleep_identities VALUES(105,'different-id',now())");
+  assert.equal((await repo.claim(104)).status,'uncertain');assert.equal((await repo.claim(105)).status,'uncertain');
+  assert.equal(await repo.lookupBound(104),null);assert.equal(await repo.lookupBound(105),null);
  }finally{await c.end()}
 });
 test('authenticated identity endpoint uses PostgreSQL token expiry and server-created IDs',async()=>{

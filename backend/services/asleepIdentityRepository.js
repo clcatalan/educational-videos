@@ -12,7 +12,14 @@ function createAsleepIdentityRepository(db) {
       if(inserted.rowCount) return {status:'claimed'};
       const r=await c.query('SELECT state,sdk_user_id FROM asleep_identity_claims WHERE participant_id=$1 FOR UPDATE',[id]);
       if (!r.rows.length) return {status:'uncertain'}; // A pre-existing mapping has no provisioning provenance.
-      return {status:r.rows[0].state,sdkUserId:r.rows[0].sdk_user_id};
+      const claim=r.rows[0];
+      // A claim alone is not proof of a participant binding. Refuse corrupt or
+      // partial state instead of returning an SDK identity to the client.
+      if(claim.state==='bound') {
+        const identity=await c.query('SELECT asleep_user_id FROM participant_asleep_identities WHERE participant_id=$1',[id]);
+        if(identity.rows.length!==1 || identity.rows[0].asleep_user_id!==claim.sdk_user_id) return {status:'uncertain'};
+      }
+      return {status:claim.state,sdkUserId:claim.sdk_user_id};
     }); },
     async saveCreated(id,sdkId) { return tx(async c=>{
       const r=await c.query("UPDATE asleep_identity_claims SET state='created',sdk_user_id=$2,updated_at=now() WHERE participant_id=$1 AND state='pending' RETURNING participant_id",[id,sdkId]);

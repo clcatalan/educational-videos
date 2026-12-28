@@ -49,6 +49,7 @@ class AsleepViewModel @Inject constructor(
         verifiedSdkUserId = id
         return true
     }
+    fun matchesVerifiedSdkIdentity(id: String): Boolean = verifiedSdkUserId != null && verifiedSdkUserId == id
     private var studyGroup: String? = null
     private var cueId: String? = null
     private var cueUrl: String? = null

@@ -60,7 +60,7 @@ test('incomplete finalization checks ownership and is idempotent',async()=>{
 });
 test('research export requires verified admin and returns scoped records',async()=>{
  const queries=[];const db={getClient:async()=>({release(){},async query(sql,args=[]){queries.push({sql,args});if(sql.startsWith('SELECT id,study_group'))return {rows:[{id:7,study_group:'CONTROL'}]};return {rows:[]}}})};
- async function check(principal,expected){const app=express();app.use(createSleepResearchRouter({db,verifyPrincipal:async()=>principal}));const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s))});try{const r=await fetch(`http://127.0.0.1:${server.address().port}/participants/7/export`);assert.equal(r.status,expected);if(expected===200){const b=await r.json();assert.equal(b.participant.id,7);assert.deepEqual(b.events,[])}}finally{await new Promise(resolve=>server.close(resolve))}}
+ async function check(principal,expected){const app=express();app.use(createSleepResearchRouter({db,verifyPrincipal:async()=>principal}));const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s))});try{const r=await fetch(`http://127.0.0.1:${server.address().port}/participants/7/export`);assert.equal(r.status,expected);if(expected===200){const b=await r.json();assert.equal(b.participant.id,7);assert.deepEqual(b.events,[]);assert.deepEqual(b.assignedVideos,[])}}finally{await new Promise(resolve=>server.close(resolve))}}
  await check({userId:7,isAdmin:false},403);assert.equal(queries.length,0);await check({userId:9,isAdmin:true},200);assert.ok(queries.some(q=>q.sql.includes('REPEATABLE READ READ ONLY')));assert.ok(queries.filter(q=>q.args.length).every(q=>q.args[0]===7));
 });
 

@@ -51,7 +51,7 @@ class JournalSyncRunner(private val context: Context, private val executor: Exec
                     while (queue.pending(localId, 1).isNotEmpty() && batches++ < 100 && !Thread.currentThread().isInterrupted) {
                         if (!sync.syncBatch(localId, true, serverId)) { success = false; break }
                     }
-                    if (queue.pending(localId, 1).isNotEmpty() || Thread.currentThread().isInterrupted) { success = false; continue }
+                    if (queue.hasUnsynced(localId) || Thread.currentThread().isInterrupted) { success = false; continue }
                     if (!syncSummary(journal, transport, localId, serverId)) success = false
                     journal.readableDatabase.rawQuery("SELECT status,ended_at FROM sessions WHERE id=?", arrayOf(localId)).use { c ->
                         if (c.moveToFirst()) when (c.getString(0)) {

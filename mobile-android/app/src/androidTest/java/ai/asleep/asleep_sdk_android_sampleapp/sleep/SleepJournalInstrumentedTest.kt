@@ -38,7 +38,7 @@ class SleepJournalInstrumentedTest {
                 assertEquals(events.map { it.id }, queue.pending(id, 500).map { it.id })
                 queue.acknowledge(id, events.map { it.id })
             }
-            SleepJournal(context, name).use { assertTrue(JournalEventQueue(it).pending(id, 500).isEmpty()) }
+            SleepJournal(context, name).use { assertTrue(JournalEventQueue(it).pending(id, 500).isEmpty()); assertFalse(JournalEventQueue(it).hasUnsynced(id)) }
         } finally { context.deleteDatabase(name) }
     }
     @Test fun unuploadableRecordsDoNotStarveValidEvents() {
@@ -61,6 +61,10 @@ class SleepJournalInstrumentedTest {
                 val second = queue.pending(id, 1).single()
                 assertEquals("snapshot", second.payload["observationType"])
                 assertEquals(listOf(1, 2, 3), second.payload["stages"])
+                queue.acknowledge(id, listOf(second.id))
+                assertTrue(queue.pending(id, 1).isEmpty())
+                // Oversized and unsupported observations remain durable and block completion.
+                assertTrue(queue.hasUnsynced(id))
             }
         } finally { context.deleteDatabase(name) }
     }

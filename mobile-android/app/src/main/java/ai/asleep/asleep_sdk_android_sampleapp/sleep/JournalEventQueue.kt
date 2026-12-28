@@ -74,6 +74,13 @@ class JournalEventQueue(private val journal: SleepJournal) : EventQueue {
         return bounded
     }
 
+    /** Unsendable or oversized rows must prevent a false complete-sync acknowledgement. */
+    fun hasUnsynced(sessionId: String): Boolean = journal.readableDatabase.rawQuery(
+        "SELECT EXISTS(SELECT 1 FROM events WHERE session_id=? AND synced=0) OR " +
+            "EXISTS(SELECT 1 FROM stage_snapshots WHERE session_id=? AND synced=0)",
+        arrayOf(sessionId, sessionId)
+    ).use { it.moveToFirst() && it.getInt(0) != 0 }
+
     override fun acknowledge(sessionId: String, ids: List<String>) {
         if (ids.isEmpty()) return
         val db = journal.writableDatabase

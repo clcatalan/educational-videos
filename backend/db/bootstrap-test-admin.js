@@ -10,12 +10,12 @@ async function main(){
   if(identity.db!=='tmr_phase1_test'||identity.role!=='postgres'||!['127.0.0.1','::1'].includes(identity.host))throw Error('Wrong test target');
   await c.query('BEGIN');await c.query('SELECT pg_advisory_xact_lock(724211025)');
   const a=await c.query('SELECT id,is_admin FROM users WHERE id=$1 FOR UPDATE',[id]);if(a.rows.length!==1||a.rows[0].is_admin!==true)throw Error('Existing administrator account required');
-  const active=await c.query('SELECT EXISTS (SELECT 1 FROM participant_access_tokens t JOIN users u ON u.id=t.participant_id WHERE u.is_admin AND t.revoked_at IS NULL AND t.expires_at>now()) AS present');
+  const active=await c.query("SELECT EXISTS (SELECT 1 FROM participant_access_tokens t JOIN users u ON u.id=t.participant_id WHERE u.is_admin AND t.credential_scope='admin' AND t.revoked_at IS NULL AND t.expires_at>now()) AS present");
   if(active.rows[0].present)throw Error('Active administrator credential exists; use normal administrative enrollment');
   const rl=readline.createInterface({input:process.stdin,output:process.stdout});let answer;try{answer=await rl.question(`Confirm verified test administrator ${id} by typing BOOTSTRAP ${id}: `)}finally{rl.close()}
   if(answer!==`BOOTSTRAP ${id}`)throw Error('Confirmation did not match');
   const token=randomBytes(32).toString('base64url'),digest=createHash('sha256').update(Buffer.from(token,'base64url')).digest();
-  await c.query("INSERT INTO participant_access_tokens(token_digest,participant_id,expires_at) VALUES($1,$2,now()+interval '12 hours')",[digest,id]);
+  await c.query("INSERT INTO participant_access_tokens(token_digest,participant_id,expires_at,credential_scope) VALUES($1,$2,now()+interval '12 hours','admin')",[digest,id]);
   await c.query('COMMIT');process.stdout.write(`Test administrator token (shown once; protect terminal output): ${token}\n`);
  }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e}finally{await c.end()}
 }

@@ -64,10 +64,46 @@ class SleepJournalMigrationInstrumentedTest {
                 journal.finish(eligible, "2026-01-01T01:00:00Z", "incomplete")
                 val other = journal.start("2026-01-01T00:00:00Z", "other", "CONTROL", 0.5f, "sdk-2")
                 journal.finish(other, "2026-01-01T01:00:00Z", "incomplete")
+                val completed = journal.start("2026-01-01T00:00:00Z", "owner", "CONTROL", 0.5f, "sdk-completed")
+                journal.finish(completed, "2026-01-01T01:00:00Z", "completed")
                 journal.start("2026-01-01T00:00:00Z", "owner", "CONTROL", 0.5f, "sdk-active")
-                assertEquals(listOf("sdk-1"), journal.pendingReportSdkIds("owner"))
+                assertEquals(setOf("sdk-1", "sdk-completed"), journal.pendingReportSdkIds("owner").toSet())
                 journal.start("2026-01-02T00:00:00Z", "other", "CONTROL", 0.5f, "sdk-1")
-                assertTrue(journal.pendingReportSdkIds("owner").isEmpty())
+                assertEquals(listOf("sdk-completed"), journal.pendingReportSdkIds("owner"))
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+    @Test fun interruptedSessionResumesOnlyForUniqueMatchingSdkIdentity() {
+        val context = InstrumentationRegistry.getInstrumentation().context
+        val name = "sleep-resume-${UUID.randomUUID()}.db"
+        try {
+            val id: String
+            SleepJournal(context, name).use { journal ->
+                id = journal.start("2026-01-01T00:00:00Z", "owner", "CONTROL", 0.5f, "sdk")
+                journal.markInterrupted()
+                assertNull(journal.resumeInterrupted("other", "sdk"))
+            }
+            SleepJournal(context, name).use { journal ->
+                assertEquals(id, journal.resumeInterrupted("owner", "sdk"))
+                journal.markInterrupted()
+                journal.start("20220202", "other", "CONTROL", 0.5f, "sdk")
+                assertNull(journal.resumeInterrupted("owner", "sdk"))
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+    @Test fun reconnectWithoutInitialSdkIdMovesOnlyUnsentProvisionalEvents() {
+        val context = InstrumentationRegistry.getInstrumentation().context
+        val name = "sleep-late-id-${UUID.randomUUID()}.db"
+        try {
+            SleepJournal(context, name).use { journal ->
+                val original = journal.start("2026-01-01T00:00:00Z", "owner", "CONTROL", 0.5f, "sdk-session")
+                journal.markInterrupted()
+                val provisional = journal.start("2026-01-01T00:10:00Z", "owner", "CONTROL", 0.5f)
+                journal.event(provisional, "observation_status", "2026-01-01T00:11:00Z", JSONObject().put("status", "missing"))
+                assertNull(journal.attachObservedSession(provisional, "other", "sdk-session"))
+                assertEquals(original, journal.attachObservedSession(provisional, "owner", "sdk-session"))
+                journal.readableDatabase.rawQuery("SELECT status FROM sessions WHERE id=?", arrayOf(provisional)).use { c -> assertTrue(c.moveToFirst()); assertEquals("merged", c.getString(0)) }
+                journal.readableDatabase.rawQuery("SELECT count(*) FROM events WHERE session_id=?", arrayOf(original)).use { c -> assertTrue(c.moveToFirst()); assertEquals(1, c.getInt(0)) }
             }
         } finally { context.deleteDatabase(name) }
     }

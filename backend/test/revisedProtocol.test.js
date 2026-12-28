@@ -22,3 +22,11 @@ test('invalid and incomplete adaptive inputs fail closed', () => {
   assert.throws(() => adaptiveDurations({dayNumber: 3, latestCue: 3, maxMeanScore: 20, scores: [{cue: 3, mean: 20}]}));
   assert.throws(() => adaptiveDurations({dayNumber: 3, latestCue: 3, maxMeanScore: 20, scores: [{cue: 3, mean: null}, {cue: 2, mean: 10}]}));
 });
+
+test('adaptive order is derived from ascending mean regardless of input order', () => {
+  const durations = adaptiveDurations({dayNumber: 3, latestCue: 3, maxMeanScore: 20, scores: [{cue: 1, mean: 16}, {cue: 3, mean: 20}, {cue: 2, mean: 10}]});
+  assert.deepEqual(durations, [{cue: 3, minutes: 10}, {cue: 2, minutes: 13}, {cue: 1, minutes: 7}]);
+});
+test('adaptive ties are rejected until a tie-breaking policy is approved', () => {
+  assert.throws(() => adaptiveDurations({dayNumber: 3, latestCue: 3, maxMeanScore: 20, scores: [{cue: 1, mean: 10}, {cue: 3, mean: 20}, {cue: 2, mean: 10}]}), /Tied scores/);
+});

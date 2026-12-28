@@ -34,6 +34,63 @@ class SleepJournal(context: Context, databaseName: String = "sleep-research.db")
         })
         return id
     }
+    /** Resume only one unambiguously matched interrupted SDK session; never merge users. */
+    fun resumeInterrupted(sdkUserId: String?, sdkSessionId: String?): String? {
+        if (sdkUserId.isNullOrBlank() || sdkSessionId.isNullOrBlank()) return null
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val ids = mutableListOf<String>()
+            db.rawQuery("SELECT id,sdk_user_id,status,ended_at FROM sessions WHERE sdk_session_id=?", arrayOf(sdkSessionId)).use { c ->
+                while (c.moveToNext()) {
+                    if (c.getString(1) != sdkUserId || c.getString(2) != "incomplete" || !c.isNull(3)) return null
+                    ids.add(c.getString(0))
+                }
+            }
+            if (ids.size != 1) return null
+            val changed = db.update("sessions", ContentValues().apply { put("status", "active") },
+                "id=? AND status='incomplete' AND ended_at IS NULL", arrayOf(ids.single()))
+            if (changed != 1) return null
+            db.setTransactionSuccessful()
+            return ids.single()
+        } finally { db.endTransaction() }
+    }
+
+    /** Resolve a reconnect that started before the SDK supplied its session ID. */
+    fun attachObservedSession(localId: String, sdkUserId: String?, sdkSessionId: String): String? {
+        if (sdkUserId.isNullOrBlank() || sdkSessionId.isBlank()) return null
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val provisional = db.rawQuery("SELECT 1 FROM sessions WHERE id=? AND sdk_user_id=? AND status='active' AND sdk_session_id IS NULL AND identity_verified=0 AND server_session_id IS NULL AND NOT EXISTS(SELECT 1 FROM stage_snapshots WHERE session_id=sessions.id) AND NOT EXISTS(SELECT 1 FROM summaries WHERE session_id=sessions.id) AND NOT EXISTS(SELECT 1 FROM events WHERE session_id=sessions.id AND synced<>0)", arrayOf(localId, sdkUserId)).use { it.moveToFirst() }
+            if (!provisional) return null
+            val candidates = mutableListOf<String>()
+            var invalid = false
+            db.rawQuery("SELECT id,sdk_user_id,status,ended_at FROM sessions WHERE sdk_session_id=?", arrayOf(sdkSessionId)).use { c ->
+                while (c.moveToNext()) {
+                    if (c.getString(1) != sdkUserId || c.getString(2) != "incomplete" || !c.isNull(3)) invalid = true
+                    candidates.add(c.getString(0))
+                }
+            }
+            if (invalid || candidates.size > 1) return null
+            val resolved = if (candidates.isEmpty()) {
+                val changed = db.update("sessions", ContentValues().apply { put("sdk_session_id", sdkSessionId) }, "id=? AND sdk_session_id IS NULL", arrayOf(localId))
+                if (changed != 1) return null
+                localId
+            } else {
+                val previous = candidates.single()
+                val changed = db.update("sessions", ContentValues().apply { put("status", "active") }, "id=? AND status='incomplete' AND ended_at IS NULL", arrayOf(previous))
+                if (changed != 1) return null
+                db.update("events", ContentValues().apply { put("session_id", previous) }, "session_id=? AND synced=0", arrayOf(localId))
+                val merged = db.update("sessions", ContentValues().apply { put("status", "merged") }, "id=? AND status='active'", arrayOf(localId))
+                if (merged != 1) return null
+                previous
+            }
+            db.setTransactionSuccessful()
+            return resolved
+        } finally { db.endTransaction() }
+    }
+
     fun snapshot(id: String, receivedAt: String, sdkSessionId: String?, sdkStart: String?, stages: List<Int>) {
         writableDatabase.insertWithOnConflict("stage_snapshots", null, ContentValues().apply {
             put("id", UUID.randomUUID().toString()); put("session_id", id); put("received_at", receivedAt)
@@ -114,7 +171,7 @@ class SleepJournal(context: Context, databaseName: String = "sleep-research.db")
         val ids = mutableListOf<String>()
         readableDatabase.rawQuery(
             "SELECT s.sdk_session_id FROM sessions s LEFT JOIN summaries r ON r.session_id=s.id " +
-                "WHERE s.sdk_user_id=? AND s.status='incomplete' AND s.sdk_session_id IS NOT NULL " +
+                "WHERE s.sdk_user_id=? AND s.status IN ('incomplete','completed') AND s.sdk_session_id IS NOT NULL " +
                 "AND s.sdk_session_id<>'' AND (r.status IS NULL OR r.status IN ('pending','failed','unavailable')) " +
                 "AND (SELECT count(*) FROM sessions x WHERE x.sdk_session_id=s.sdk_session_id)=1 ORDER BY s.started_at LIMIT 50",
             arrayOf(sdkUserId)

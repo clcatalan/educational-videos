@@ -11,11 +11,11 @@ function createVerifiedPrincipalProvider(db) {
     const token = Buffer.from(match[1], 'base64url');
     if (token.length !== 32 || token.toString('base64url') !== match[1]) return null;
     const digest = createHash('sha256').update(token).digest();
-    const result = await db.query(`SELECT u.id, u.is_admin FROM participant_access_tokens t
+    const result = await db.query(`SELECT u.id, u.is_admin, COALESCE(to_json(t)->>'credential_scope','participant') AS credential_scope FROM participant_access_tokens t
       JOIN users u ON u.id=t.participant_id WHERE t.token_digest=$1
       AND t.revoked_at IS NULL AND t.expires_at>now()`, [digest]);
     if (result.rows.length !== 1 || !Number.isSafeInteger(result.rows[0].id) || result.rows[0].id < 1) return null;
-    return {userId:result.rows[0].id,isAdmin:result.rows[0].is_admin === true};
+    return {userId:result.rows[0].id,isAdmin:result.rows[0].is_admin === true && result.rows[0].credential_scope === 'admin'};
   };
 }
 module.exports = {createVerifiedPrincipalProvider};

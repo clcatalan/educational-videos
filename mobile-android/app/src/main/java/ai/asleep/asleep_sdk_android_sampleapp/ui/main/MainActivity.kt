@@ -193,7 +193,17 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.btnQuizYes.setOnClickListener { showStudyError("Quiz completion must be verified by the study server before continuing.") }
+        binding.btnQuizYes.setOnClickListener {
+            binding.btnQuizYes.isEnabled = false
+            studyApiClient.verifyRecordingReadiness(
+                onSuccess = { id -> runOnUiThread {
+                    binding.btnQuizYes.isEnabled = true
+                    if (asleepViewModel.matchesVerifiedSdkIdentity(id)) showSleepSetup()
+                    else { binding.tvQuizError.text = "Verified sleep identity is not available."; binding.tvQuizError.visibility = View.VISIBLE }
+                } },
+                onError = { message -> runOnUiThread { binding.btnQuizYes.isEnabled = true; binding.tvQuizError.text = message; binding.tvQuizError.visibility = View.VISIBLE } }
+            )
+        }
     }
 
     private fun setStudyLoading(loading: Boolean) {
@@ -225,13 +235,9 @@ class MainActivity : AppCompatActivity() {
             }
         )
 
-        binding.btnTestAudio.setOnClickListener {
-            if (calibrationPreviewPlaying) {
-                stopCalibrationPreview()
-            } else {
-                startCalibrationPreview()
-            }
-        }
+        // Recording-only setup never enables participant audio preview or playback.
+        binding.btnTestAudio.visibility = View.GONE
+        binding.btnTestAudio.isEnabled = false
     }
 
     private fun startCalibrationPreview() {

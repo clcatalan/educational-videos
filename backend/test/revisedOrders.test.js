@@ -6,3 +6,13 @@ function mock(group='STANDARD_TMR') {const state={header:null,items:[],calls:[]}
 const options={catalog,assetExists:()=>true,randomInt:()=>0};
 test('revised nightly order is saved and reused with eligible cue count',async()=>{for(const day of [1,3,7,10,11]){const {db,state}=mock();const args={userId:1,studyDay:day,now:new Date(Date.UTC(2026,0,day,12))};const a=await createOrGetRevisedOrder(args,db,options);const b=await createOrGetRevisedOrder(args,db,options);assert.equal(a.created,true);assert.equal(b.created,false);assert.deepEqual(a.lectureIds,b.lectureIds);assert.equal(a.lectureIds.length,[1,3,5,2,1][[1,3,7,10,11].indexOf(day)]);assert.equal(state.items.length,a.lectureIds.length)}});
 test('unsafe groups and changed snapshots fail closed',async()=>{let x=mock('ADAPTIVE_TMR');await assert.rejects(createOrGetRevisedOrder({userId:1,studyDay:3,now:'2026-01-03T12:00:00Z'},x.db,options),{code:'order_not_supported'});assert.ok(x.state.calls.includes('ROLLBACK'));x=mock();const args={userId:1,studyDay:3,now:'2026-01-03T12:00:00Z'};await createOrGetRevisedOrder(args,x.db,options);x.state.header.configuration_snapshot.group='CONTROL';await assert.rejects(createOrGetRevisedOrder(args,x.db,options),{code:'configuration_conflict'});});
+
+test('new baseline orders persist equal nominal allocation without authorizing playback',async()=>{
+ for(const day of [1,2,3,4,5,8,11]){const {db,state}=mock();const args={userId:1,studyDay:day,now:new Date(Date.UTC(2026,0,day,12))};const a=await createOrGetRevisedOrder(args,db,options);const b=await createOrGetRevisedOrder(args,db,options);assert.equal(a.allocation.totalMs,1800000);assert.equal(a.allocation.perCueMs*a.lectureIds.length,1800000);assert.equal(a.allocation.playbackAuthorized,false);assert.deepEqual(b.allocation,a.allocation);assert.deepEqual(state.header.configuration_snapshot.allocation,a.allocation)}
+});
+test('previously saved orders remain readable without inventing or changing allocations',async()=>{
+ const {db,state}=mock(),args={userId:1,studyDay:3,now:'2026-01-03T12:00:00Z'};const first=await createOrGetRevisedOrder(args,db,options);delete state.header.configuration_snapshot.allocation;const old=await createOrGetRevisedOrder(args,db,options);assert.equal(old.allocation,null);assert.deepEqual(old.lectureIds,first.lectureIds);assert.equal(Object.hasOwn(state.header.configuration_snapshot,'allocation'),false);
+});
+test('changed persisted nominal allocations fail closed',async()=>{
+ const {db,state}=mock(),args={userId:1,studyDay:3,now:'2026-01-03T12:00:00Z'};await createOrGetRevisedOrder(args,db,options);state.header.configuration_snapshot.allocation.perCueMs++;await assert.rejects(createOrGetRevisedOrder(args,db,options),{code:'configuration_conflict'});
+});
