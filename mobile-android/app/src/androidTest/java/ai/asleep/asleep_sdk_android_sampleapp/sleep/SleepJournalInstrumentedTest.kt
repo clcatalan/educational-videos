@@ -1,6 +1,8 @@
 ﻿package ai.asleep.asleep_sdk_android_sampleapp.sleep
 
 import android.content.ContentValues
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
@@ -11,8 +13,24 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class SleepJournalInstrumentedTest {
+    @Test fun journalAcceptsContextWithoutApplicationContext() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+        val wrapper = object : ContextWrapper(context) { override fun getApplicationContext(): Context? = null }
+        val name = "sleep-context-${UUID.randomUUID()}.db"
+        try {
+            SleepJournal(wrapper, name).use { journal ->
+                val id = journal.start("2026-01-01T00:00:00Z", "sdk-test", "CONTROL", 0.5f)
+                assertTrue(id.isNotBlank())
+            }
+            SleepJournal(context, name).use { journal ->
+                journal.readableDatabase.rawQuery("SELECT count(*) FROM sessions", null).use { c ->
+                    assertTrue(c.moveToFirst()); assertEquals(1, c.getInt(0))
+                }
+            }
+        } finally { context.deleteDatabase(name) }
+    }
     @Test fun snapshotsPersistAndQueueRetainsEventsUntilAcknowledged() {
-        val context = InstrumentationRegistry.getInstrumentation().context
+        val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         val name = "sleep-test-${UUID.randomUUID()}.db"
         try {
             val id: String
@@ -42,7 +60,7 @@ class SleepJournalInstrumentedTest {
         } finally { context.deleteDatabase(name) }
     }
     @Test fun unuploadableRecordsDoNotStarveValidEvents() {
-        val context = InstrumentationRegistry.getInstrumentation().context
+        val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         val name = "sleep-starvation-${UUID.randomUUID()}.db"
         try {
             SleepJournal(context, name).use { journal ->

@@ -12,11 +12,12 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class SleepJournalMigrationInstrumentedTest {
     @Test fun upgradePreservesExistingJournalRecords() {
-        val context = InstrumentationRegistry.getInstrumentation().context
+        val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         val name = "sleep-migration-${UUID.randomUUID()}.db"
         try {
             val file = context.getDatabasePath(name)
-            file.parentFile?.mkdirs()
+            val directory = requireNotNull(file.parentFile)
+            check(directory.isDirectory || directory.mkdirs()) { "Cannot create isolated test database directory" }
             SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
                 db.execSQL("CREATE TABLE sessions (id TEXT PRIMARY KEY, started_at TEXT NOT NULL, ended_at TEXT, status TEXT NOT NULL, sdk_user_id TEXT, sdk_session_id TEXT, study_group TEXT, identity_verified INTEGER NOT NULL DEFAULT 0, initial_player_volume REAL)")
                 db.execSQL("CREATE TABLE stage_snapshots (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, received_at TEXT NOT NULL, sdk_session_id TEXT, sdk_start_time TEXT, stages TEXT NOT NULL, UNIQUE(session_id,sdk_session_id,stages))")
@@ -37,7 +38,7 @@ class SleepJournalMigrationInstrumentedTest {
     }
 
     @Test fun reportFailuresAndAmbiguousIdsDoNotOverwriteAvailableReport() {
-        val context = InstrumentationRegistry.getInstrumentation().context
+        val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         val name = "sleep-report-${UUID.randomUUID()}.db"
         try {
             SleepJournal(context, name).use { journal ->
@@ -56,7 +57,7 @@ class SleepJournalMigrationInstrumentedTest {
         } finally { context.deleteDatabase(name) }
     }
     @Test fun reportRecoveryUsesOnlyMatchingUnambiguousUserSessions() {
-        val context = InstrumentationRegistry.getInstrumentation().context
+        val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         val name = "sleep-retry-${UUID.randomUUID()}.db"
         try {
             SleepJournal(context, name).use { journal ->
@@ -74,7 +75,7 @@ class SleepJournalMigrationInstrumentedTest {
         } finally { context.deleteDatabase(name) }
     }
     @Test fun interruptedSessionResumesOnlyForUniqueMatchingSdkIdentity() {
-        val context = InstrumentationRegistry.getInstrumentation().context
+        val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         val name = "sleep-resume-${UUID.randomUUID()}.db"
         try {
             val id: String
@@ -92,7 +93,7 @@ class SleepJournalMigrationInstrumentedTest {
         } finally { context.deleteDatabase(name) }
     }
     @Test fun reconnectWithoutInitialSdkIdMovesOnlyUnsentProvisionalEvents() {
-        val context = InstrumentationRegistry.getInstrumentation().context
+        val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         val name = "sleep-late-id-${UUID.randomUUID()}.db"
         try {
             SleepJournal(context, name).use { journal ->
@@ -108,7 +109,7 @@ class SleepJournalMigrationInstrumentedTest {
         } finally { context.deleteDatabase(name) }
     }
     @Test fun serverBindingRequiresMatchingSdkContextAndSurvivesRestart() {
-        val context = InstrumentationRegistry.getInstrumentation().context
+        val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         val name = "sleep-bind-${UUID.randomUUID()}.db"
         try {
             val id: String

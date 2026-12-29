@@ -12,7 +12,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** App-private ciphertext, protected by a non-exportable Android Keystore key. */
 class SecureSessionStore(context: Context, storageName: String = "verified_study_session", private val keyAlias: String = "ureca_verified_session_v1") {
-    private val prefs = context.applicationContext.getSharedPreferences(storageName, Context.MODE_PRIVATE)
+    private val prefs = (context.applicationContext ?: context).getSharedPreferences(storageName, Context.MODE_PRIVATE)
     private val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     private fun key(): SecretKey {
         (keyStore.getKey(keyAlias, null) as? SecretKey)?.let { return it }

@@ -9,7 +9,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 /** App-private, durable research journal. Identity fields are context, not authentication. */
-class SleepJournal(context: Context, databaseName: String = "sleep-research.db") : SQLiteOpenHelper(context.applicationContext, databaseName, null, 2) {
+class SleepJournal(context: Context, databaseName: String = "sleep-research.db") : SQLiteOpenHelper(context.applicationContext ?: context, databaseName, null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE sessions (id TEXT PRIMARY KEY, started_at TEXT NOT NULL, ended_at TEXT, status TEXT NOT NULL, sdk_user_id TEXT, sdk_session_id TEXT, study_group TEXT, identity_verified INTEGER NOT NULL DEFAULT 0, initial_player_volume REAL, server_session_id TEXT)")
         db.execSQL("CREATE TABLE stage_snapshots (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), received_at TEXT NOT NULL, sdk_session_id TEXT, sdk_start_time TEXT, stages TEXT NOT NULL, synced INTEGER NOT NULL DEFAULT 0, UNIQUE(session_id,sdk_session_id,stages))")
