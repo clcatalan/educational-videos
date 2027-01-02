@@ -9,6 +9,17 @@ function createAsleepIdentityRouter({verifyPrincipal,repository,transport}) {
    return res.json({sdkUserId});
   }catch{return res.status(503).json({message:'Identity service unavailable'})}
  });
+ // Only scoped administrators may resume a durable provider response; no SDK ID is accepted.
+ router.post('/reconcile-created',async(req,res)=>{
+  try {const p=await verifyPrincipal(req);if(!p||!Number.isSafeInteger(p.userId)||p.userId<1)return res.status(401).json({message:'Authentication required'});
+   if(p.isAdmin!==true)return res.status(403).json({message:'Admin access required'});
+   const body=req.body;if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||!Number.isSafeInteger(body.participantId)||body.participantId<1)return res.status(400).json({message:'Invalid reconciliation request'});
+   const result=await repository.reconcileCreated(body.participantId,p.userId);
+   if(result.status==='manual_evidence_required')return res.status(409).json({message:'Manual provider evidence required'});
+   if(result.status!=='bound')throw Error('Unexpected reconciliation status');
+   return res.json({status:'bound',changed:result.changed===true});
+  }catch{return res.status(503).json({message:'Reconciliation unavailable'})}
+ });
  // A client ID is only a candidate: the provider is queried with the server-bound user.
  router.post('/verify-session',async(req,res)=>{
   const sid=req.body?.sdkSessionId;

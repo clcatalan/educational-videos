@@ -9,6 +9,7 @@ test('durable claim and binding repository against isolated PostgreSQL temporary
   const ident=(await c.query('SELECT current_database() db,current_user role,host(inet_server_addr()) host')).rows[0];assert.equal(ident.db,'tmr_phase1_test');assert.equal(ident.role,'sc3020_tester');assert.ok(['127.0.0.1','::1'].includes(ident.host));
   await c.query(`CREATE TEMP TABLE asleep_identity_claims (participant_id int PRIMARY KEY,state text NOT NULL,sdk_user_id text UNIQUE,updated_at timestamptz DEFAULT now())`);
   await c.query(`CREATE TEMP TABLE participant_asleep_identities (participant_id int PRIMARY KEY,asleep_user_id text UNIQUE NOT NULL,verified_at timestamptz NOT NULL)`);
+  await c.query(`CREATE TEMP TABLE asleep_identity_reconciliation_audit (actor_id int CHECK(actor_id<>999),participant_id int,action text)`);
   const repo=createAsleepIdentityRepository({getClient:async()=>({query:(q,p)=>c.query(q,p),release(){}})});
   assert.deepEqual(await repo.claim(101),{status:'claimed'});assert.equal((await repo.claim(101)).status,'pending');
   await repo.saveCreated(101,'synthetic-id');assert.equal((await repo.claim(101)).status,'created');await repo.bind(101,'synthetic-id');assert.equal(await repo.lookupBound(101),'synthetic-id');assert.equal(await repo.lookupBound(102),null);
@@ -19,6 +20,19 @@ test('durable claim and binding repository against isolated PostgreSQL temporary
   await c.query("INSERT INTO participant_asleep_identities VALUES(105,'different-id',now())");
   assert.equal((await repo.claim(104)).status,'uncertain');assert.equal((await repo.claim(105)).status,'uncertain');
   assert.equal(await repo.lookupBound(104),null);assert.equal(await repo.lookupBound(105),null);
+  assert.deepEqual(await repo.reconcileCreated(102,7),{status:'manual_evidence_required'});
+  await assert.rejects(repo.reconcileCreated(105,7),/conflict/);
+  await repo.claim(106);await repo.saveCreated(106,'synthetic-resume');
+  await assert.rejects(repo.reconcileCreated(106,999));
+  assert.equal((await repo.claim(106)).status,'created');assert.equal(await repo.lookupBound(106),null);
+  assert.deepEqual(await repo.reconcileCreated(106,7),{status:'bound',changed:true});
+  assert.deepEqual(await repo.reconcileCreated(106,7),{status:'bound',changed:false});
+  assert.equal(await repo.lookupBound(106),'synthetic-resume');
+  assert.deepEqual((await c.query('SELECT actor_id,participant_id,action FROM asleep_identity_reconciliation_audit ORDER BY action DESC')).rows,
+   [{actor_id:7,participant_id:106,action:'resumed_created'},{actor_id:7,participant_id:106,action:'already_bound'}]);
+  await repo.claim(107);await repo.saveCreated(107,'preexisting');await assert.rejects(repo.reconcileCreated(107,7),/conflict/);
+  assert.equal((await repo.claim(107)).status,'created');assert.equal(await repo.lookupBound(107),null);
+
  }finally{await c.end()}
 });
 test('authenticated identity endpoint uses PostgreSQL token expiry and server-created IDs',async()=>{

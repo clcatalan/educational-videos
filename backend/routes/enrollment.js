@@ -3,7 +3,7 @@ const {createEnrollmentRateLimit}=require('../services/enrollmentRateLimit');
 const digest=s=>createHash('sha256').update(Buffer.from(s,'base64url')).digest();
 const valid=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{43}$/.test(s)&&Buffer.from(s,'base64url').length===32&&Buffer.from(s,'base64url').toString('base64url')===s;
 // Invitation delivery and administrator bootstrap require a separate verified process.
-function createEnrollmentRouter({db,verifyPrincipal,maxRedemptions=10,windowMs=60000,limiter=null}) {
+function createEnrollmentRouter({db,verifyPrincipal,maxRedemptions=10,windowMs=60000,limiter=null,invitationIssuer=null}) {
  if(!db||typeof db.getClient!=='function'||typeof verifyPrincipal!=='function')throw TypeError('Verified principal and database required');
  const r=express.Router();r.use((req,res,next)=>{res.set('Cache-Control','no-store');next()});
  const consume=limiter || createEnrollmentRateLimit(db,{maxRedemptions,windowMs});
@@ -17,10 +17,12 @@ function createEnrollmentRouter({db,verifyPrincipal,maxRedemptions=10,windowMs=6
   let p;try{p=await verifyPrincipal(req)}catch{return res.status(503).json({message:'Authentication unavailable'})}
   if(!p)return res.status(401).json({message:'Authentication required'});if(p.isAdmin!==true)return res.status(403).json({message:'Admin access required'});
   const id=req.body?.participantId;if(!Number.isSafeInteger(id)||id<1||Object.keys(req.body).length!==1)return res.status(400).json({message:'Invalid participant'});
-  const c=await db.getClient().catch(()=>null);if(!c)return res.status(503).json({message:'Enrollment unavailable'});
-  try{const raw=randomBytes(32).toString('base64url');await c.query("INSERT INTO participant_enrollment_invites(token_digest,participant_id,created_by,expires_at) SELECT $1,id,$2,now()+interval '24 hours' FROM users WHERE id=$3 AND is_admin IS NOT TRUE",[digest(raw),p.userId,id]);
-   const x=await c.query('SELECT participant_id FROM participant_enrollment_invites WHERE token_digest=$1',[digest(raw)]);if(!x.rows.length)return res.status(404).json({message:'Participant not found'});return res.status(201).json({invitation:raw,expiresInSeconds:86400});
-  }catch{return res.status(503).json({message:'Enrollment unavailable'})}finally{c.release()}
+  if(!invitationIssuer||typeof invitationIssuer.post!=='function')return res.status(503).json({message:'Invitation issuer unavailable'});
+  try{const result=await invitationIssuer.post('/invitations',{participantId:id},req.headers.authorization);
+   if(result.status===201&&result.body?.status==='issued'&&valid(result.body.invitation)&&result.body.expiresInSeconds===86400)return res.status(201).json({invitation:result.body.invitation,expiresInSeconds:result.body.expiresInSeconds});
+   if(result.status===404)return res.status(404).json({message:'Participant not found'});
+   return res.status(503).json({message:'Invitation issuer unavailable'});
+  }catch{return res.status(503).json({message:'Invitation issuer unavailable'})}
  });
  // The issuing scoped administrator can invalidate an unredeemed invitation.
  // A uniform response avoids revealing whether an invitation exists.

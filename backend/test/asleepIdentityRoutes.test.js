@@ -41,3 +41,16 @@ test('session verification uses only the authenticated server-bound identity',as
  principal={userId:8};assert.equal((await post({sdkSessionId:'s'})).status,409);principal=null;assert.equal((await post({sdkSessionId:'s'})).status,401);
  }finally{await new Promise(resolve=>server.close(resolve))}
 });
+
+test('only scoped administrators can reconcile saved provider responses',async()=>{
+ let principal=null, calls=[];
+ const repository={claim:async()=>({status:'pending'}),saveCreated:async()=>{},bind:async()=>{},markUncertain:async()=>{},lookupBound:async()=>null,
+  reconcileCreated:async(id,actor)=>{calls.push([id,actor]);return id===42?{status:'bound',changed:true}:{status:'manual_evidence_required'}}};
+ const app=express();app.use(express.json());app.use(createAsleepIdentityRouter({verifyPrincipal:async()=>principal,repository,transport:{createUser:async()=>{throw Error('must not call provider')}}}));
+ const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s))});
+ try {const base=`http://127.0.0.1:${server.address().port}`;const post=body=>fetch(base+'/reconcile-created',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  assert.equal((await post({participantId:42})).status,401);principal={userId:8,isAdmin:false};assert.equal((await post({participantId:42})).status,403);
+  principal={userId:9,isAdmin:true};assert.equal((await post({participantId:42,sdkUserId:'untrusted'})).status,400);assert.equal(calls.length,0);
+  let r=await post({participantId:43});assert.equal(r.status,409);r=await post({participantId:42});assert.equal(r.status,200);assert.deepEqual(await r.json(),{status:'bound',changed:true});assert.deepEqual(calls,[[43,9],[42,9]]);
+ }finally{await new Promise(resolve=>server.close(resolve))}
+});

@@ -1,0 +1,25 @@
+const test=require('node:test'),assert=require('node:assert/strict'),{execFileSync}=require('node:child_process'),crypto=require('node:crypto'),path=require('node:path');
+const {createMtlsServiceClient}=require('../services/mtlsServiceClient');
+const {rejectPrivilegedWebSecrets}=require('../services/serviceConfiguration');
+const {createIdentityWorkerHttpServer}=require('../services/identityWorkerHttp');
+const {createInvitationIssuerHttpServer}=require('../services/invitationIssuerHttp');
+const express=require('express'),http=require('node:http');const {createEnrollmentRouter}=require('../routes/enrollment');const {createIdentityWorkerProxy}=require('../services/identityWorkerProxy');
+test('web process rejects privileged service secrets',()=>{for(const key of ['ASLEEP_SERVER_API_KEY','IDENTITY_DATABASE_URL','ISSUER_DATABASE_URL','AUDIT_DATABASE_URL'])assert.throws(()=>rejectPrivilegedWebSecrets({[key]:'synthetic'}));assert.doesNotThrow(()=>rejectPrivilegedWebSecrets({}))});
+test('authenticated service client connects to separate issuer and worker with synthetic certificates',async()=>{
+ const f=JSON.parse(execFileSync('python',[path.join(__dirname,'ephemeralTls.py')],{encoding:'utf8'}));const pin=new crypto.X509Certificate(f.client.cert).fingerprint256;const token='A'.repeat(43);let state=null,calls=0,healthy=true;
+ const repository={claim:async()=>{if(state)return state;state={status:'pending'};return {status:'claimed'}},saveCreated:async(id,sdkUserId)=>{state={status:'created',sdkUserId}},bind:async(id,sdkUserId)=>{state={status:'bound',sdkUserId}},markUncertain:async()=>{state={status:'uncertain'}},lookupBound:async()=>state?.status==='bound'?state.sdkUserId:null};
+ const verify=async req=>req.headers.authorization==='Bearer '+token?{userId:7,isAdmin:true}:null;
+ const worker=createIdentityWorkerHttpServer({tls:{...f.server,ca:f.ca},allowedFingerprints:[pin],healthCheck:async()=>healthy,verifyPrincipal:verify,repository,audit:{append:async()=>{}},transport:{createUser:async()=>{calls++;return {status:201,body:{result:{user_id:'synthetic-sdk'}}}},getSession:async(user,id)=>({session:{id,state:'OPEN',user}})}});
+ const issuer=createInvitationIssuerHttpServer({tls:{...f.server,ca:f.ca},allowedFingerprints:[pin],verifyAdministrator:verify,db:{getClient:async()=>({release(){},query:async sql=>({rowCount:sql.startsWith('INSERT')?1:0})})},audit:{append:async()=>{}}});
+ const socket=()=>process.platform==='win32'?'\\\\.\\pipe\\tmr-'+crypto.randomUUID():path.join(require('node:os').tmpdir(),'tmr-'+crypto.randomUUID()+'.sock');const a=socket(),b=socket();
+ await Promise.all([new Promise(r=>worker.listen(a,r)),new Promise(r=>issuer.listen(b,r))]);
+ try{const opts={origin:'https://localhost',...f.client,ca:f.ca};
+ const health=()=>new Promise((resolve,reject)=>{const req=require('node:https').request({socketPath:a,servername:'localhost',path:'/health',method:'GET',agent:false,ca:f.ca,...f.client},res=>{res.resume();res.on('end',()=>resolve(res.statusCode))});req.on('error',reject);req.end()});assert.equal(await health(),200);healthy=false;assert.equal(await health(),503);healthy=true;
+ const wc=createMtlsServiceClient({...opts,socketPath:a}),ic=createMtlsServiceClient({...opts,socketPath:b});
+ const identity=await wc.post('/provision',{},'Bearer '+token);assert.equal(identity.status,200);assert.equal(identity.body.sdkUserId,'synthetic-sdk');const report=await wc.post('/session',{sdkSessionId:'synthetic-session'},'Bearer '+token);assert.equal(report.status,200);assert.equal(report.body.report.session.user,'synthetic-sdk');const inv=await ic.post('/invitations',{participantId:1},'Bearer '+token);assert.equal(inv.status,201);assert.equal(calls,1);assert.throws(()=>ic.post('/invitations',{participantId:1},'Bearer invalid'));
+ const app=express();app.use(express.json());app.use('/auth',createEnrollmentRouter({db:{getClient:async()=>{throw Error('unexpected DB access')}},verifyPrincipal:verify,invitationIssuer:ic,limiter:async()=>({allowed:true})}));app.use('/identity',createIdentityWorkerProxy({verifyPrincipal:verify,worker:wc}));
+ const appSocket=socket(),web=http.createServer(app);await new Promise(r=>web.listen(appSocket,r));
+ const post=(url,body,authorization)=>new Promise((resolve,reject)=>{const req=http.request({socketPath:appSocket,path:url,method:'POST',headers:{'content-type':'application/json',authorization}},res=>{let raw='';res.on('data',x=>raw+=x);res.on('end',()=>resolve({status:res.statusCode,body:JSON.parse(raw)}))});req.on('error',reject);req.end(JSON.stringify(body))});
+ try{let r=await post('/auth/invitations',{participantId:1},'Bearer '+token);assert.equal(r.status,201);assert.match(r.body.invitation,/^[A-Za-z0-9_-]{43}$/);r=await post('/identity',{},'Bearer '+token);assert.equal(r.status,200);assert.equal(r.body.sdkUserId,'synthetic-sdk');r=await post('/identity',{sdkUserId:'untrusted'},'Bearer '+token);assert.equal(r.status,400)}finally{await new Promise(r=>web.close(r))}
+ }finally{await Promise.all([new Promise(r=>worker.close(r)),new Promise(r=>issuer.close(r))])}
+});

@@ -15,4 +15,11 @@ CREATE TABLE public.asleep_identity_claims (
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  CHECK ((state IN ('pending','uncertain') AND sdk_user_id IS NULL) OR (state IN ('created','bound') AND sdk_user_id IS NOT NULL))
 );
+CREATE TABLE public.asleep_identity_reconciliation_audit (
+ id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ actor_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+ participant_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+ action TEXT NOT NULL CHECK(action IN ('resumed_created','already_bound')),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 COMMIT;

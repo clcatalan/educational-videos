@@ -70,17 +70,9 @@ function createSleepResearchRouter({ db, verifyPrincipal, asleepTransport = null
   router.post('/sessions', async (req,res) => {
     const b=req.body;
     if (!object(b) || !UUID.test(b.id || '') || !timestamp(b.startedAt) || !Number.isInteger(b.studyDay) || b.studyDay < 1 || b.studyDay > 12 || !['android','ios'].includes(b.platform) || !object(b.plannedExposure) || !number(b.initialPlayerVolume,0,1) || typeof b.protocolVersion !== 'string' || b.protocolVersion.length > 100 || (b.sdkSessionId != null && (typeof b.sdkSessionId !== 'string' || b.sdkSessionId.length > 255))) return res.status(400).json({message:'Invalid session'});
-    const c=await db.getClient().catch(()=>null); if(!c) return res.status(503).json({message:'Storage unavailable'});
-    try {
-      await c.query('BEGIN');
-      const u=await c.query(`SELECT u.study_group,u.protocol_version,i.asleep_user_id FROM users u JOIN participant_asleep_identities i ON i.participant_id=u.id WHERE u.id=$1 FOR SHARE`,[res.locals.principal.userId]);
-      if (!u.rows.length) { await c.query('ROLLBACK'); return res.status(409).json({message:'Verified SDK identity required'}); }
-      const p=u.rows[0];
-      // This endpoint does not yet have a validated persisted plan. Fail closed:
-      // arbitrary client plans must never be admitted as research exposure plans.
-      await c.query('ROLLBACK');
-      return res.status(409).json({message:'Validated persisted study plan required'});
-    } catch { await c.query('ROLLBACK').catch(()=>{}); return res.status(500).json({message:'Unable to create session'}); } finally {c.release();}
+    // This legacy endpoint cannot establish a trusted plan. Reject before any
+    // database lookup or row lock; verified recording uses /sessions/bind.
+    return res.status(409).json({message:'Validated persisted study plan required'});
   });
   // Recording-only sessions use server-owned participant data and a provider-verified SDK session.
   // The schedule snapshot contains no unapproved audio allocations and cannot authorize playback.
@@ -92,7 +84,7 @@ function createSleepResearchRouter({ db, verifyPrincipal, asleepTransport = null
     try{
       const identity=await c.query(`SELECT i.asleep_user_id FROM participant_asleep_identities i JOIN asleep_identity_claims a ON a.participant_id=i.participant_id AND a.sdk_user_id=i.asleep_user_id AND a.state='bound' WHERE i.participant_id=$1`,[res.locals.principal.userId]);
       if(identity.rows.length!==1)return res.status(409).json({message:'Verified SDK identity required'});
-      const sdkUser=identity.rows[0].asleep_user_id,report=await asleepTransport.getSession(sdkUser,b.sdkSessionId),sdk=report?.session;
+      const sdkUser=identity.rows[0].asleep_user_id,report=await asleepTransport.getSession(sdkUser,b.sdkSessionId,req.headers.authorization),sdk=report?.session;
       if(!sdk||sdk.id!==b.sdkSessionId||!['OPEN','CLOSED','COMPLETE'].includes(sdk.state)||!timestamp(sdk.start_time))return res.status(409).json({message:'SDK session verification failed'});
       await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
       const bound=await c.query(`SELECT u.study_group,u.protocol_version,u.study_timezone,to_char(u.study_start_date,'YYYY-MM-DD') AS start_date,i.asleep_user_id
@@ -159,7 +151,7 @@ function createSleepResearchRouter({ db, verifyPrincipal, asleepTransport = null
       const prior=await c.query('SELECT retrieval_status FROM sleep_session_summaries WHERE session_id=$1',[req.params.id]);
       if(prior.rows[0]?.retrieval_status==='available')return res.json({status:'available',inserted:false});
       if(prior.rows.length)return res.status(409).json({message:'Existing report requires reconciliation'});
-      const report=await asleepTransport.getSession(s.asleep_user_id,s.asleep_session_id);
+      const report=await asleepTransport.getSession(s.asleep_user_id,s.asleep_session_id,req.headers.authorization);
       if(report?.session?.id!==s.asleep_session_id)return res.status(409).json({message:'SDK session mismatch'});
       if(report.session.state!=='COMPLETE')return res.status(202).json({status:'pending'});
       const raw=JSON.stringify(report);if(!object(report) || Buffer.byteLength(raw,'utf8')>65536)return res.status(413).json({message:'Report exceeds storage limit'});
@@ -190,7 +182,7 @@ function createSleepResearchRouter({ db, verifyPrincipal, asleepTransport = null
       const found=await c.query(query,[req.params.id]);const s=found.rows[0];
       if(!s||s.participant_id!==res.locals.principal.userId)return res.status(404).json({message:'Session not found'});
       if(!s.asleep_session_id||!['active','completed'].includes(s.status))return res.status(409).json({message:'Session cannot be completed'});
-      const report=await asleepTransport.getSession(s.asleep_user_id,s.asleep_session_id), session=report?.session;
+      const report=await asleepTransport.getSession(s.asleep_user_id,s.asleep_session_id,req.headers.authorization), session=report?.session;
       if(!session||session.id!==s.asleep_session_id||session.state!=='COMPLETE'||!timestamp(session.end_time))return res.status(409).json({message:'Complete SDK report required'});
       const raw=JSON.stringify(report);if(Buffer.byteLength(raw,'utf8')>65536)return res.status(413).json({message:'Report exceeds storage limit'});
       await c.query('BEGIN');const locked=await c.query(query+' FOR UPDATE OF s',[req.params.id]);const current=locked.rows[0];

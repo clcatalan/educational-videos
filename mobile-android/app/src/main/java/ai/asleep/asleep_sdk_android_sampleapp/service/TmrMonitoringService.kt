@@ -64,11 +64,9 @@ class TmrMonitoringService : Service() {
             currentVolumePercent = (currentVolumePercent + RECOVERY_STEP_PERCENTAGE_POINTS)
                 .coerceAtMost(calibratedVolumePercent)
             audioPlayer.setVolumePercent(currentVolumePercent, "automatic_sleep_stage")
-            Log.i(TAG, "Sleep audio recovery volume changed to $currentVolumePercent%")
 
             if (currentVolumePercent >= calibratedVolumePercent) {
                 isVolumeRecoveryActive = false
-                Log.i(TAG, "Calibrated volume target reached: $calibratedVolumePercent%")
             } else {
                 handler.postDelayed(this, RECOVERY_INTERVAL_MS)
             }
@@ -121,21 +119,16 @@ class TmrMonitoringService : Service() {
                 audioPlayer.setVolumePercent(currentVolumePercent, volumeReason)
                 record("volume", JSONObject().put("newPlayerVolume", currentVolumePercent / 100.0)
                     .put("reason", volumeReason))
-                val cueUrlPresent = !cueUrl.isNullOrBlank()
-                Log.i(
-                    TAG,
-                    "Study configuration received: group=$studyGroup, cueId=$cueId, cueUrlPresent=$cueUrlPresent"
-                )
                 when (studyGroup) {
                     STUDY_GROUP_TMR -> {
                         if (!isTmrCueConfigured()) {
-                            Log.w(TAG, "TMR playback disabled: cue URL must be present")
+                            Log.w(TAG, "Audio playback is unavailable")
                         }
                     }
                     STUDY_GROUP_CONTROL -> Unit
                     else -> Log.w(
                         TAG,
-                        "Audio playback disabled: invalid or unsupported study group=$studyGroup"
+                        "Audio playback is unavailable"
                     )
                 }
                 startMonitoring()
@@ -262,13 +255,13 @@ class TmrMonitoringService : Service() {
             ) {
                 val selectedCueUrl = cueUrl
                 if (isTmrCueConfigured() && selectedCueUrl != null) {
-                    Log.i(TAG, "Stable Deep/N3 detected; triggering TMR cue $cueId")
+                    Log.i(TAG, "Audio playback requested")
                     audioPlayer.playCue(selectedCueUrl)
                 } else {
                     val cueUrlPresent = !selectedCueUrl.isNullOrBlank()
                     Log.w(
                         TAG,
-                        "Stable Deep/N3 detected; skipping TMR playback: group=$studyGroup, cueId=$cueId, cueUrlPresent=$cueUrlPresent"
+                        "Audio playback is unavailable"
                     )
                 }
                 cueTriggeredForCurrentN3Episode = true
@@ -302,7 +295,6 @@ class TmrMonitoringService : Service() {
         waitingForSleepAfterWake = true
         currentVolumePercent = WAKE_VOLUME_PERCENT
         audioPlayer.setVolumePercent(currentVolumePercent, "automatic_sleep_stage")
-        Log.i(TAG, "Wake detected; recovery cancelled/reset and audio volume muted to $WAKE_VOLUME_PERCENT%")
     }
 
     private fun startVolumeRecovery() {
@@ -311,10 +303,8 @@ class TmrMonitoringService : Service() {
         currentVolumePercent = RECOVERY_START_VOLUME_PERCENT
             .coerceAtMost(calibratedVolumePercent)
         audioPlayer.setVolumePercent(currentVolumePercent, "automatic_sleep_stage")
-        Log.i(TAG, "Sleep resumed; volume recovery started at $currentVolumePercent%")
 
         if (currentVolumePercent >= calibratedVolumePercent) {
-            Log.i(TAG, "Calibrated volume target reached: $calibratedVolumePercent%")
             return
         }
 
@@ -335,7 +325,7 @@ class TmrMonitoringService : Service() {
 
         audioPlayer.stopWhiteNoise()
         isControlWhiteNoisePlaying = false
-        Log.i(TAG, "CONTROL white noise stopped")
+        Log.i(TAG, "Audio stopped")
     }
 
     private fun createNotification() = NotificationCompat.Builder(this, CHANNEL_ID)

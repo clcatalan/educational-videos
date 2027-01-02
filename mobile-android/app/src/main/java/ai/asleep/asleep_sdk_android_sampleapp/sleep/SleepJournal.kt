@@ -130,6 +130,10 @@ class SleepJournal(context: Context, databaseName: String = "sleep-research.db")
         require(status == "completed" || status == "incomplete")
         writableDatabase.update("sessions", ContentValues().apply { put("ended_at", at); put("status", status) }, "id=? AND status='active'", arrayOf(id))
     }
+    internal fun acknowledgeSummary(id: String, at: String, data: String): Boolean =
+        writableDatabase.update("summaries", ContentValues().apply { put("synced", 1) },
+            "session_id=? AND status='available' AND retrieved_at=? AND data=?", arrayOf(id, at, data)) == 1
+
     fun summary(id: String, status: String, at: String?, data: JSONObject?) {
         val db = writableDatabase
         db.beginTransaction()

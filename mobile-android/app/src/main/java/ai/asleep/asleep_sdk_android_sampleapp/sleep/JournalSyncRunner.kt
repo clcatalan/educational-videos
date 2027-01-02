@@ -1,6 +1,5 @@
 package ai.asleep.asleep_sdk_android_sampleapp.sleep
 
-import android.content.ContentValues
 import android.content.Context
 import ai.asleep.asleep_sdk_android_sampleapp.study.SecureSessionStore
 import com.google.gson.Gson
@@ -85,9 +84,7 @@ class JournalSyncRunner(private val context: Context, private val executor: Exec
             val fields: Map<String, Any?> = Gson().fromJson(data, type) ?: return false
             if (fields["sessionId"] != sdkId || !transport.sendSummary(serverId, sdkId, at, fields["sdkVersion"] as? String, fields)) return false
             // Never acknowledge a report replaced while the request was in flight.
-            journal.writableDatabase.update("summaries", ContentValues().apply { put("synced", 1) },
-                "session_id=? AND status='available' AND retrieved_at=? AND data=?", arrayOf(localId, at, data))
-            return true
+            return journal.acknowledgeSummary(localId, at, data)
         }
     }
 }

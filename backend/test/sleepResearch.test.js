@@ -44,8 +44,8 @@ test('stage, playback and volume event types validate without inventing observat
  assert.equal(validEvent({...event,kind:'volume',payload:{newPlayerVolume:2,reason:'manual'}}),false);
 });
 test('session creation fails closed without a validated stored plan',async()=>{
- const db=database();db.getClient=async()=>({release(){},async query(sql){if(sql.includes('participant_asleep_identities'))return {rows:[{study_group:'CONTROL',protocol_version:'ureca-12-day-v2',asleep_user_id:'sdk'}]};return {rows:[]}}});
- await serve({userId:7},db,async call=>assert.equal((await call('/sessions',{id:session,startedAt:event.observedAt,studyDay:1,platform:'android',plannedExposure:{},initialPlayerVolume:0.5,protocolVersion:'ureca-12-day-v2'})).status,409));
+ const db=database();let connections=0;db.getClient=async()=>{connections++;throw Error('No storage lookup expected')};
+ await serve({userId:7},db,async call=>assert.equal((await call('/sessions',{id:session,startedAt:event.observedAt,studyDay:1,platform:'android',plannedExposure:{},initialPlayerVolume:0.5,protocolVersion:'ureca-12-day-v2'})).status,409));assert.equal(connections,0);
 });
 test('incomplete finalization checks ownership and is idempotent',async()=>{
  const state={status:'active',started_at:new Date('2026-01-01T00:00:00Z'),ended_at:null,participant_id:7};

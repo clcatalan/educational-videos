@@ -6,7 +6,12 @@ const path = require('path');
 const db = require('./db');
 const sleepStageRoutes = require("./routes/sleepStage");
 
+const {configuredServiceClient,rejectPrivilegedWebSecrets}=require('./services/serviceConfiguration');
+rejectPrivilegedWebSecrets(process.env);
+const invitationIssuer=configuredServiceClient(process.env,'INVITATION_ISSUER');
+const identityWorker=configuredServiceClient(process.env,'IDENTITY_WORKER');
 const app = express();
+require('./services/proxyTrust').configureProxyTrust(app, process.env.TRUST_PROXY_IP);
 const PORT = process.env.PORT || 5001;
 const HOST = process.env.HOST || '127.0.0.1';
 const assignmentRoutes = require("./routes/assignments");
@@ -123,29 +128,22 @@ console.log("Assignments route loaded");
 // Username-only legacy login/register cannot establish identity.
 app.use('/api/auth/login', (req,res) => res.status(410).json({message:'Verified enrollment required'}));
 app.use('/api/auth/register', (req,res) => res.status(410).json({message:'Verified enrollment required'}));
-app.use('/api/auth', createEnrollmentRouter({db,verifyPrincipal:security.verifyPrincipal}));
+app.use('/api/auth', createEnrollmentRouter({db,verifyPrincipal:security.verifyPrincipal,invitationIssuer}));
 app.use('/api/users/:id', security.authenticate, security.owner);
 app.use('/api/users', createStudyPlanRouter({db,verifyPrincipal:security.verifyPrincipal}));
 // Explicitly opt in only after the isolated migration, credential and security review.
-let asleepTransport = null;
-if (process.env.ASLEEP_IDENTITY_PROVISIONING_ENABLED === 'true') {
-  const {createAsleepIdentityRouter}=require('./routes/asleepIdentity');
-  const {createAsleepIdentityRepository}=require('./services/asleepIdentityRepository');
-  const {createAsleepApiTransport}=require('./services/asleepApiTransport');
-  asleepTransport=createAsleepApiTransport({apiKey:process.env.ASLEEP_SERVER_API_KEY});
-  app.use('/api/asleep-identity',createAsleepIdentityRouter({
-    verifyPrincipal:security.verifyPrincipal, repository:createAsleepIdentityRepository(db),
-    transport:asleepTransport
-  }));
-}
+let asleepTransport = identityWorker ? {async getSession(expectedUser,sessionId,authorization){const result=await identityWorker.post('/session',{sdkSessionId:sessionId},authorization);if(result.status!==200||result.body?.sdkUserId!==expectedUser||!result.body?.report)throw Error('Verified session unavailable');return result.body.report}} : null;
+require('./services/identityProvisioningGate').assertWebProvisioningDisabled(process.env);
+app.use('/api/asleep-identity', require('./services/identityWorkerProxy').createIdentityWorkerProxy({verifyPrincipal:security.verifyPrincipal,worker:identityWorker,lookupBound:async id=>{const r=await db.query("SELECT i.asleep_user_id FROM participant_asleep_identities i JOIN asleep_identity_claims c ON c.participant_id=i.participant_id AND c.sdk_user_id=i.asleep_user_id AND c.state='bound' WHERE i.participant_id=$1",[id]);return r.rows.length===1?r.rows[0].asleep_user_id:null}}));
+
 app.use('/api/research', createSleepResearchRouter({db,verifyPrincipal:security.verifyPrincipal,asleepTransport}));
 app.use("/api/users", userRoutes);
 app.use("/api/admin", security.authenticate, security.admin, adminRoutes);
 
 
-app.listen(PORT, HOST, () => {
-  console.log(`Server is running on http://${HOST}:${PORT}`);
-});
+require('./services/webDatabaseGuard').assertWebDatabaseAccess(db).then(()=>{
+ app.listen(PORT, HOST, () => { console.log(`Server is running on http://${HOST}:${PORT}`); });
+}).catch(()=>{console.error('Web database role verification failed');process.exitCode=1});
 
 
 
